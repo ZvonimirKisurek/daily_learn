@@ -239,13 +239,11 @@ class Live:
     def fire(self, w: dict, snap: dict, sig: tuple[str, float, float], up_cost: float | None, down_cost: float | None) -> dict | None:
         side, p_side, cost = sig
         proven = bool(self.champ["metrics"].get("proven"))
-        st = bankroll.latest()
+        st = bankroll.latest()  # the owner's; every other Telegram user gets a stake from their own (assistant.guest_payload)
         active = st["active"] if st else 0.0
-        params = replace(advisor.params(self.s), min_trade=self.s.updown_min_bet, min_edge=self.s.updown_min_edge)
-        rec = betting.advise(snap["p_model"], 1 / up_cost if up_cost else 1.0001, 1 / down_cost if down_cost else 1.0001, active, params)
-        stake = rec["cost"] if rec["action"] in ("BUY_YES", "BUY_NO") else 0.0
+        stake, advice = stake_for(self.s, snap["p_model"], up_cost, down_cost, active)
         detail = {"label": label(w["u"]), "btc": snap.get("btc_index", snap["btc"]), "price_to_beat": snap["price_to_beat"], "secs_left": snap["secs_left"],
-                  "multiplier": round(1 / cost, 3), "edge": round(p_side - cost, 4), "active": active, "advice": rec["reason"],
+                  "multiplier": round(1 / cost, 3), "edge": round(p_side - cost, 4), "active": active, "advice": advice,
                   "min_order_usd": round(w["u"].min_order_size * cost, 2), "model": self.champ["version"]}
         with get_pool().connection() as conn:
             row = conn.execute("""insert into updown_signals (slug, side, p_model, price, stake, proven, detail) values (%s,%s,%s,%s,%s,%s,%s)
@@ -261,12 +259,13 @@ class Live:
             log.exception("shadow trade failed")
             shadow = {"action": "error"}
         payload = {"id": row["id"], "slug": w["slug"], "side": side, "p": p_side, "cost": cost, "stake": stake, "proven": proven,
-                   "end": w["end"], "shadow": shadow, **detail}
+                   "end": w["end"], "shadow": shadow,
+                   "p_up": snap["p_model"], "up_cost": up_cost, "down_cost": down_cost, **detail}
         if self.notify:
             try:
-                self.notify(signal_text(payload), payload)
-                with get_pool().connection() as conn:
-                    conn.execute("update updown_signals set notified = true where id = %s", (row["id"],))
+                if self.notify(signal_text(payload), payload) != 0:  # 0: everyone paused, nobody was pinged
+                    with get_pool().connection() as conn:
+                        conn.execute("update updown_signals set notified = true where id = %s", (row["id"],))
             except Exception:  # noqa: BLE001 - a failed ping must never stop the loop
                 log.exception("could not send the signal")
         return payload
@@ -304,6 +303,21 @@ class Live:
                     except Exception:  # noqa: BLE001
                         log.exception("could not settle bets for %s", u.slug)
         return done
+
+
+def _guests() -> int:
+    from app import assistant
+    try:
+        return sum(u["status"] == "active" for u in assistant.users())
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def stake_for(s: Settings, p_up: float, up_cost: float | None, down_cost: float | None, active: float) -> tuple[float, str]:
+    """Half-Kelly stake (capped) for one user's active bankroll on a 5m/15m signal, and the reason behind it."""
+    params = replace(advisor.params(s), min_trade=s.updown_min_bet, min_edge=s.updown_min_edge)
+    rec = betting.advise(p_up, 1 / up_cost if up_cost else 1.0001, 1 / down_cost if down_cost else 1.0001, active, params)
+    return (rec["cost"] if rec["action"] in ("BUY_YES", "BUY_NO") else 0.0), rec["reason"]
 
 
 def _shadow(s: Settings) -> dict | None:
@@ -391,7 +405,7 @@ def status(settings: Settings | None = None) -> dict:
     ch = md.champion()
     return {
         "running": bool(last_live and last_live > datetime.now(timezone.utc) - timedelta(seconds=max(60, 4 * s.updown_tick_seconds))),
-        "last_tick": last_live, "telegram": bool(s.telegram_bot_token and s.telegram_chat_id),
+        "last_tick": last_live, "telegram": bool(s.telegram_bot_token and s.telegram_chat_id), "telegram_users": _guests(),
         "windows": [dict(w) | {"label": label(w)} for w in windows],
         "model": None if ch is None else {"version": ch["version"], "kind": ch["kind"], "created_at": ch["created_at"],
                                            "proven": bool(ch["metrics"].get("proven")), "summary": md.describe(ch["metrics"]),

@@ -63,3 +63,12 @@ docker compose -f docker-compose.prod.yml exec api python -m app.cli updown-trai
 Telegram: create a bot with @BotFather, put `TELEGRAM_BOT_TOKEN` in `.env`, restart `updown`, message the bot (it
 replies with your chat id), put `TELEGRAM_CHAT_ID` in `.env`, restart `updown` again. Test with
 `python -m app.cli telegram-test`.
+
+### Other people (multi-user)
+
+`TELEGRAM_CHAT_ID` is the owner. Anyone else opens the bot (Telegram sends `/start`) and you get
+"X wants to use the bot: /approve ID or /block ID". Optional `TELEGRAM_INVITE_CODE`: the link
+`t.me/<your bot>?start=<code>` lets people straight in. Every user gets the same signals and the morning plan, with
+stakes from **their own** bankroll, their own vault rule, bets, `/pause`; they place bets themselves on their own
+Polymarket account. Owner only: `/users`, `/approve`, `/block`, `/shadow`, `/stop`, `/go`. Guests can ask Claude free
+questions only with `TELEGRAM_GUEST_CLAUDE=true` (it uses your subscription). Needs migration 17.

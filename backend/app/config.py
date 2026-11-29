@@ -175,7 +175,9 @@ class Settings(BaseSettings):
     autotrade_max_bet: float = 2.0  # no single (shadow) trade above this, USD
     autotrade_max_daily_loss: float = 5.0  # stop trading for the day once settled losses reach this, USD
     telegram_bot_token: str = ""  # from @BotFather; empty = no Telegram
-    telegram_chat_id: str = ""  # only this chat may talk to the bot (the bot tells you the id the first time you write)
+    telegram_chat_id: str = ""
+    telegram_invite_code: str = ""  # optional: newcomers who send /start <code> are let in without waiting for /approve
+    telegram_guest_claude: bool = False  # let other users' free questions use YOUR Claude subscription  # only this chat may talk to the bot (the bot tells you the id the first time you write)
 
 
     @property

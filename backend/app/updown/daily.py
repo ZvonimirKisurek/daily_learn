@@ -57,7 +57,7 @@ def picks(s: Settings, http, now: datetime | None = None) -> dict:
         m = advisor._model(s, spot, ladder["rows"][0]["strike"], hours)
     except advisor.AdvisorError as exc:
         return {"date": d.isoformat(), "error": exc.detail}
-    st = bankroll.latest()
+    st = bankroll.latest()  # the owner's; other Telegram users get their own stake in text()
     active = st["active"] if st else 0.0
     params = replace(advisor.params(s), min_trade=s.updown_min_bet)
     rows, best = [], None
@@ -73,19 +73,26 @@ def picks(s: Settings, http, now: datetime | None = None) -> dict:
                 best = {"strike": r["strike"], "side": side, "edge": edge, "cost": round(cost, 4), "question": r["question"],
                         "p_win": round(p_yes if side == "yes" else 1 - p_yes, 4)}
     if best:
-        p_up = best["p_win"] if best["side"] == "yes" else 1 - best["p_win"]
-        yes_cost, no_cost = (best["cost"], None) if best["side"] == "yes" else (None, best["cost"])
-        rec = betting.advise(p_up, 1 / yes_cost if yes_cost else 1.0001, 1 / no_cost if no_cost else 1.0001, active, params)
-        best |= {"stake": rec["cost"] if rec["action"] in ("BUY_YES", "BUY_NO") else 0.0, "advice": rec["reason"],
-                 "multiplier": round(1 / best["cost"], 3)}
+        best |= _stake(s, best, active)
     return {"date": d.isoformat(), "settle_at": ladder["settle_at"].isoformat(), "title": ladder["title"], "spot": spot, "hours": round(hours, 1),
             "forecast": {"stated_up_1d": m["stated_up_1d"], "calibrated_up_1d": m["calibrated_up_1d"], "note": m["calibration_note"],
                          "age_hours": m["forecast_age_hours"]},
             "rows": rows, "best": best, "active": active}
 
 
-def text(s: Settings, p: dict) -> str:
-    """The morning message."""
+def _stake(s: Settings, best: dict, active: float) -> dict:
+    params = replace(advisor.params(s), min_trade=s.updown_min_bet)
+    p_up = best["p_win"] if best["side"] == "yes" else 1 - best["p_win"]
+    yes_cost, no_cost = (best["cost"], None) if best["side"] == "yes" else (None, best["cost"])
+    rec = betting.advise(p_up, 1 / yes_cost if yes_cost else 1.0001, 1 / no_cost if no_cost else 1.0001, active, params)
+    return {"stake": rec["cost"] if rec["action"] in ("BUY_YES", "BUY_NO") else 0.0, "advice": rec["reason"], "multiplier": round(1 / best["cost"], 3)}
+
+
+def text(s: Settings, p: dict, chat: str | None = None) -> str:
+    """The morning message, for the owner (chat None) or another Telegram user (stake and bankroll from their ledger)."""
+    st = bankroll.latest(chat)
+    if chat is not None and p.get("best"):
+        p = p | {"best": p["best"] | _stake(s, p["best"], st["active"] if st else 0.0)}
     lines = [f"Good morning. Daily plan for {p['date']}"]
     if p.get("error"):
         lines.append(f"Daily market: {p['error']}")
@@ -106,12 +113,12 @@ def text(s: Settings, p: dict) -> str:
         lines.append("5m/15m model: " + md.describe(ch["metrics"]))
     else:
         lines.append("5m/15m model: not trained yet (it needs resolved windows; training runs every 3 hours).")
-    try:
-        from app.updown import autotrade
-        lines.append(autotrade.summary_text(s))
-    except Exception:  # noqa: BLE001 - migration 16 not applied yet
-        pass
-    st = bankroll.latest()
+    if chat is None:
+        try:
+            from app.updown import autotrade
+            lines.append(autotrade.summary_text(s))
+        except Exception:  # noqa: BLE001 - migration 16 not applied yet
+            pass
     if st is None or st["created_at"] < datetime.now(timezone.utc) - timedelta(hours=20):
         lines.append("What is your balance right now? Reply with just the number, for example 12.40.")
     else:
@@ -160,7 +167,7 @@ def maybe_send(s: Settings, bot, ts: float) -> None:
             with pm.client(s) as http:
                 p = refresh(s, http, forecast=due_daily)
             if due_daily and bot:
-                bot.notify(text(s, p))
+                bot.broadcast(lambda ledger: text(s, p, ledger))
         except Exception:  # noqa: BLE001
             log.exception("daily plan failed")
         finally:

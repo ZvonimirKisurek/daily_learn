@@ -18,7 +18,7 @@ export function UpDownPanel({ s }: { s: UpDownStatus }) {
     <TerminalPanel title="Short-term · BTC 5m / 15m Up/Down"
       meta={<span className="inline-flex items-center gap-3">
         <span className="inline-flex items-center gap-1.5"><Circle className={cn("size-2 fill-current", s.running ? "text-emerald-400" : "text-rose-400")} />{s.running ? "live" : "loop off"}</span>
-        <span className="inline-flex items-center gap-1"><Send className="size-3" />{s.telegram ? "Telegram on" : "Telegram off"}</span>
+        <span className="inline-flex items-center gap-1"><Send className="size-3" />{s.telegram ? `Telegram on${s.telegram_users ? ` · +${s.telegram_users} users` : ""}` : "Telegram off"}</span>
       </span>}>
       {!s.running && (
         <p className="mb-4 rounded-lg border border-amber-400/30 bg-amber-400/[0.06] px-3 py-2 text-[13px] leading-snug text-amber-100">

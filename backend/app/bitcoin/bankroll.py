@@ -15,24 +15,32 @@ from app.config import Settings
 from app.db import get_pool
 
 
-def latest() -> dict | None:
-    """The newest bankroll state: the ledger, or the website's older bet check-ins if the ledger is still empty."""
+def latest(chat: str | None = None) -> dict | None:
+    """The newest bankroll state of one user (chat None = the owner, shared with the website). For the owner, the
+    website's older bet check-ins stand in while the ledger is still empty."""
     row = None
     try:
         with get_pool().connection() as conn:
-            row = conn.execute("select balance, active, vault, peak, swept, pnl, created_at, source from bankroll order by created_at desc, id desc limit 1").fetchone()
-    except psycopg.errors.UndefinedTable:  # migration 14 not applied yet: the website keeps working on its own table
-        pass
-    if row is None:
+            row = conn.execute("""select balance, active, vault, peak, swept, pnl, created_at, source from bankroll
+                                  where chat_id is not distinct from %s order by created_at desc, id desc limit 1""", (chat,)).fetchone()
+    except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn):  # an older database: owner-only ledger
+        if chat is not None:
+            return None
+        try:
+            with get_pool().connection() as conn:
+                row = conn.execute("select balance, active, vault, peak, swept, pnl, created_at, source from bankroll order by created_at desc, id desc limit 1").fetchone()
+        except psycopg.errors.UndefinedTable:
+            pass
+    if row is None and chat is None:
         with get_pool().connection() as conn:
             row = conn.execute("select balance, active, vault, peak, swept, pnl, created_at, 'web' as source from bitcoin_bets order by created_at desc limit 1").fetchone()
     return None if row is None else {k: (float(v) if k in ("balance", "active", "vault", "peak", "swept") else
                                          (None if v is None else float(v)) if k == "pnl" else v) for k, v in row.items()}
 
 
-def settle(balance: float, s: Settings, reset: bool = False) -> dict:
+def settle(balance: float, s: Settings, reset: bool = False, chat: str | None = None) -> dict:
     """What reporting this balance does to the bankroll, without storing it."""
-    prev = None if reset else latest()
+    prev = None if reset else latest(chat)
     if prev is None:
         return {"balance": round(balance, 2), "active": round(balance, 2), "vault": 0.0, "peak": round(balance, 2), "swept": 0.0,
                 "pnl": None, "is_reset": True}
@@ -41,17 +49,17 @@ def settle(balance: float, s: Settings, reset: bool = False) -> dict:
             "pnl": round(balance - prev["balance"], 2), "is_reset": False}
 
 
-def record(balance: float, s: Settings, *, source: str = "web", reset: bool = False, note: str | None = None) -> dict:
-    return store(settle(balance, s, reset), source=source, note=note)
+def record(balance: float, s: Settings, *, source: str = "web", reset: bool = False, note: str | None = None, chat: str | None = None) -> dict:
+    return store(settle(balance, s, reset, chat), source=source, note=note, chat=chat)
 
 
-def store(st: dict, *, source: str, note: str | None = None) -> dict:
+def store(st: dict, *, source: str, note: str | None = None, chat: str | None = None) -> dict:
     """Write an already-settled state (the website's check-in computes it itself)."""
     with get_pool().connection() as conn:
         row = conn.execute(
-            """insert into bankroll (balance, active, vault, peak, swept, pnl, source, is_reset, note)
-               values (%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id, created_at""",
-            (st["balance"], st["active"], st["vault"], st["peak"], st["swept"], st["pnl"], source, st["is_reset"], note)).fetchone()
+            """insert into bankroll (balance, active, vault, peak, swept, pnl, source, is_reset, note, chat_id)
+               values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id, created_at""",
+            (st["balance"], st["active"], st["vault"], st["peak"], st["swept"], st["pnl"], source, st["is_reset"], note, chat)).fetchone()
     return {**st, "id": row["id"], "created_at": row["created_at"]}
 
 

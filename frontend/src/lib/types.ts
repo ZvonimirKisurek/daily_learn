@@ -266,7 +266,7 @@ export interface DailyPick {
   best?: { strike: number; side: "yes" | "no"; edge: number; cost: number; p_win: number; stake: number; multiplier: number; advice: string } | null;
 }
 export interface UpDownStatus {
-  running: boolean; last_tick: string | null; telegram: boolean; windows: UpDownWindow[];
+  running: boolean; last_tick: string | null; telegram: boolean; telegram_users?: number; windows: UpDownWindow[];
   model: { version: string; kind: string; created_at: string; proven: boolean; summary: string; review: string | null } | null;
   data: { windows_resolved: number; windows_total: number };
   signals: UpDownSignal[]; record: { settled: number; wins: number; pnl_per_dollar: number };

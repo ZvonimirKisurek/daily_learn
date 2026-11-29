@@ -124,7 +124,7 @@ def test_backtest_counts_one_bet_per_window_and_side():
 @pytest.fixture
 def ud_db(db):
     with psycopg.connect(db, autocommit=True) as conn:
-        conn.execute("truncate updown_windows, updown_models, btc_candles_1m, bankroll, bets_placed, assistant_state, auto_trades, bitcoin_bets, bitcoin_predictions cascade")
+        conn.execute("truncate updown_windows, updown_models, btc_candles_1m, bankroll, bets_placed, assistant_state, auto_trades, bot_users, bitcoin_bets, bitcoin_predictions cascade")
     return db
 
 
@@ -425,3 +425,62 @@ def test_shadow_trades_respect_the_limits_the_off_switch_and_settle(ud_db):
     assert "1 won of 3 settled" in assistant.handle(s, "/shadow") and "No real money moved" in assistant.handle(s, "/shadow")
     assert autotrade.on_signal(s.model_copy(update={"autotrade_mode": "off"}), signal_id=None, slug="w3", side="up", price=0.8, stake=1.0,
                                proven=True)["action"] == "off"
+
+
+@pytest.mark.integration
+def test_other_users_ask_get_approved_and_bet_from_their_own_bankroll(ud_db):
+    from app import assistant
+    from app.bitcoin import bankroll
+
+    s = S.model_copy(update={"telegram_bot_token": "x", "telegram_chat_id": "42", "telegram_invite_code": "letmein"})
+    bot = assistant.Bot(s)
+    sent = []
+    bot.send = lambda chat, t: sent.append((str(chat), t))
+    to = lambda chat: [t for c, t in sent if c == chat]  # noqa: E731
+    msg = lambda text, name="Ana": {"text": text, "from": {"first_name": name}}  # noqa: E731
+
+    assert assistant.gate(s, bot, "555", msg("hello")) is None and assistant.users() == []      # no /start: silence
+    assert "asked the owner" in assistant.gate(s, bot, "555", msg("/start"))
+    assert "/approve 555" in to("42")[-1] and "Ana" in to("42")[-1]
+    assert "Still waiting" in assistant.gate(s, bot, "555", msg("12"))
+    assert "asked the owner" in assistant.gate(s, bot, "556", msg("/start wrongcode", "Bo"))     # a wrong code just asks
+    assert "Welcome" in assistant.gate(s, bot, "777", msg("/start letmein", "Cy"))               # the invite code lets them in
+    assert "joined with your invite code" in to("42")[-1]
+    assert "is in" in assistant.handle(s, "/approve 555", bot=bot) and "You are in" in to("555")[-1]
+    assert "not financial advice" in to("555")[-1] and "/shadow" not in to("555")[-1]
+
+    assert "starting your bankroll at $20.00" in assistant.gate(s, bot, "555", msg("20"))
+    assert bankroll.latest() is None and bankroll.latest("555")["balance"] == 20.0               # the owner's ledger is untouched
+    assistant.handle(s, "10")
+    assert "Only the owner" in assistant.gate(s, bot, "555", msg("/shadow"))
+    assert "Only the owner" in assistant.gate(s, bot, "555", msg("/approve 556"))
+    assert "only understand" in assistant.gate(s, bot, "555", msg("what is bitcoin"))             # Claude is the owner's: off for guests
+    assert [c for c, _ in assistant.recipients(s)] == ["42", "555", "777"]
+
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        conn.execute("insert into updown_windows (slug, minutes, start_at, end_at, up_token, down_token) values ('w', 5, now(), now(), 'u', 'd')")
+        sid = conn.execute("insert into updown_signals (slug, side, p_model, price, stake, proven, notified) values ('w', 'up', 0.97, 0.9, 1, true, true) returning id").fetchone()[0]
+    end = datetime.now(timezone.utc).timestamp() + 200
+    payload = {"id": sid, "slug": "w", "side": "up", "p": 0.97, "cost": 0.9, "stake": 1.0, "proven": True, "end": end, "label": "BTC 5m",
+               "btc": 60_100, "price_to_beat": 60_000, "secs_left": 200, "multiplier": 1.11, "edge": 0.07, "active": 10, "advice": "",
+               "min_order_usd": 4.5, "shadow": {"action": "traded", "stake": 2.0}, "p_up": 0.97, "up_cost": 0.9, "down_cost": 0.12}
+    sent.clear()
+    assert bot.notify_signal("OWNER TEXT", payload) == 3
+    assert to("42") == ["OWNER TEXT"] and "Shadow" not in to("555")[0]
+    guest = assistant.get_state("pending:555")
+    assert 0 < guest["stake"] <= 6.0 and guest["stake"] != 1.0                                   # sized from Ana's $20, not the owner's $10
+    assert "send me your balance first" in to("777")[0] and assistant.get_state("pending:777")["stake"] == 0
+    assert "Noted: $3.00 on UP" in assistant.gate(s, bot, "555", msg("in 3"))
+    assistant.handle(s, "skip")
+    assert "$3.00 on UP" in assistant.bets_text("555") and assistant.bets_text() == "No open bets."
+
+    sent.clear()
+    assistant.on_resolved(s, "w", "up", "BTC 5m", bot.notify)
+    assert "You won $0.33" in to("555")[0] and "about $20.33" in to("555")[0]
+    assert to("42")[0].startswith("Signal UP for BTC 5m: right") and to("777")[0].startswith("Signal UP")
+
+    assistant.gate(s, bot, "777", msg("/pause"))
+    assert [c for c, _ in assistant.recipients(s)] == ["42", "555"]
+    assert "1 active, 1 waiting" not in assistant.handle(s, "/users") and "2 active, 1 waiting" in assistant.handle(s, "/users")
+    assert "blocked" in assistant.handle(s, "/block 555", bot=bot) and "switched off" in to("555")[-1]
+    assert assistant.gate(s, bot, "555", msg("/status")) is None and [c for c, _ in assistant.recipients(s)] == ["42"]
