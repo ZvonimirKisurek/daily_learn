@@ -106,6 +106,11 @@ def text(s: Settings, p: dict) -> str:
         lines.append("5m/15m model: " + md.describe(ch["metrics"]))
     else:
         lines.append("5m/15m model: not trained yet (it needs resolved windows; training runs every 3 hours).")
+    try:
+        from app.updown import autotrade
+        lines.append(autotrade.summary_text(s))
+    except Exception:  # noqa: BLE001 - migration 16 not applied yet
+        pass
     st = bankroll.latest()
     if st is None or st["created_at"] < datetime.now(timezone.utc) - timedelta(hours=20):
         lines.append("What is your balance right now? Reply with just the number, for example 12.40.")

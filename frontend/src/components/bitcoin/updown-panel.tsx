@@ -68,6 +68,13 @@ export function UpDownPanel({ s }: { s: UpDownStatus }) {
         </div>
       </div>
 
+      {s.shadow && (
+        <p className="mt-4 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-[12.5px] leading-snug text-foreground/85">
+          <span className="mr-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-emerald-300/80">Shadow auto-trading</span>
+          {s.shadow.text}
+        </p>
+      )}
+
       {s.signals.length > 0 && (
         <div className="mt-4">
           <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">

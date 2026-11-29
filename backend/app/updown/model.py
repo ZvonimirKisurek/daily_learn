@@ -106,6 +106,7 @@ def backtest(p: np.ndarray, d: dict, s: Settings) -> dict:
     taken: set[tuple[float, str]] = set()
     bets = wins = 0
     pnl = 0.0
+    results: list[float] = []
     for i in range(len(p)):
         sig = signal(float(p[i]), d["up_cost"][i], d["down_cost"][i], float(d["secs_left"][i]), s)
         if not sig or (d["window"][i], sig[0]) in taken:
@@ -113,9 +114,26 @@ def backtest(p: np.ndarray, d: dict, s: Settings) -> dict:
         taken.add((d["window"][i], sig[0]))
         won = (sig[0] == "up") == (d["y"][i] == 1)
         bets += 1; wins += int(won)
-        pnl += (1 / sig[2] - 1) if won else -1.0
+        results.append((1 / sig[2] - 1) if won else -1.0)
+        pnl += results[-1]
+    days = max((float(np.max(d["window"])) - float(np.min(d["window"]))) / 86400, 1 / 24) if len(d["window"]) else None
     return {"bets": bets, "wins": wins, "hit_rate": round(wins / bets, 4) if bets else None, "pnl_per_dollar": round(pnl, 3),
-            "roi": round(pnl / bets, 4) if bets else None}
+            "roi": round(pnl / bets, 4) if bets else None, "bets_per_day": round(bets / days, 1) if days and bets else None,
+            **evidence(results)}
+
+
+def evidence(results: list[float], z: float = 1.645) -> dict:
+    """How sure can we be that the profit is real and not luck? A one-sided 95% test on the mean profit per $1 bet:
+    t = mean / (std / sqrt(n)). `bets_needed` is how many bets, at this mean and spread, would make t reach 1.645;
+    None when the mean is not positive (no amount of data proves a losing rule profitable)."""
+    n = len(results)
+    if n < 2:
+        return {"t_stat": None, "bets_needed": None}
+    r = np.array(results)
+    mean, sd = float(r.mean()), float(r.std(ddof=1))
+    t = mean / (sd / np.sqrt(n)) if sd > 0 else None
+    need = int(np.ceil((z * sd / mean) ** 2)) if mean > 0 and sd > 0 else None
+    return {"t_stat": None if t is None else round(float(t), 2), "bets_needed": need}
 
 
 # ----------------------------------------------------------------------------------------------- the networks, as data
@@ -223,6 +241,15 @@ def describe(metrics: dict) -> str:
     verdict = ("PROVEN: it beat the market's own odds and its alert rule made money in the backtest." if metrics["proven"] else
                "NOT PROVEN YET: alerts are sent as PAPER signals only (do not bet real money on them).")
     hit = f", right {bt['wins']} of {bt['bets']} times, {bt['pnl_per_dollar']:+.2f} per $1 bet" if bt["bets"] else ", no alerts would have fired"
+    need = bt.get("bets_needed")
+    if need and bt["bets"]:
+        more = max(need - bt["bets"], 0)
+        per_day = bt.get("bets_per_day")
+        when = f" (about {more / per_day:.0f} more days of signals)" if per_day and more else ""
+        hit += (f". To tell that profit from luck it needs about {need} bets in total: {more} more{when}" if more else
+                f". With {bt['bets']} bets the profit is unlikely to be luck (t = {bt['t_stat']})")
+    elif bt["bets"] and bt.get("t_stat") is not None:
+        hit += ". The rule does not make money yet, so more bets of the same kind will not prove it"
     return (f"Trained on {metrics['windows_train']} windows, tested on the newest {metrics['windows_validation']}. Accuracy "
             f"{m['accuracy'] * 100:.1f}% (market {mk['accuracy'] * 100:.1f}%), log loss {m['log_loss']:.3f} vs the market's "
             f"{mk['log_loss']:.3f} (lower is better). Backtest of the >= {metrics['alert_rule']['prob'] * 100:.0f}% rule{hit}. {verdict}")

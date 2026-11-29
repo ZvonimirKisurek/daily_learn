@@ -1,3 +1,4 @@
+from typing import Literal
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -170,6 +171,9 @@ class Settings(BaseSettings):
     updown_trust_min_bets: int = 20  # a model is "proven" once its backtest has at least this many bets...
     updown_train_days: int = 30  # ...on a validation slice taken from this much history
     updown_daily_hour: int = 9  # the morning message, in bitcoin_bet_timezone
+    autotrade_mode: Literal["off", "shadow"] = "shadow"  # shadow = record the trades it would place; no money moves
+    autotrade_max_bet: float = 2.0  # no single (shadow) trade above this, USD
+    autotrade_max_daily_loss: float = 5.0  # stop trading for the day once settled losses reach this, USD
     telegram_bot_token: str = ""  # from @BotFather; empty = no Telegram
     telegram_chat_id: str = ""  # only this chat may talk to the bot (the bot tells you the id the first time you write)
 

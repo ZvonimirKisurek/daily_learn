@@ -271,6 +271,8 @@ export interface UpDownStatus {
   data: { windows_resolved: number; windows_total: number };
   signals: UpDownSignal[]; record: { settled: number; wins: number; pnl_per_dollar: number };
   daily: DailyPick | null; rule: { prob: number; min_edge: number; min_secs: number };
+  /** Shadow auto-trading: the trades the bot would have placed on its own (no money moved). */
+  shadow?: { text: string; mode: string; stopped: boolean; settled: number; won: number; pnl: number } | null;
 }
 
 export interface Quarter { index: number; title: string; weeks: [number, number]; public_deliverable: string; success_criteria: string[] }

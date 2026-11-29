@@ -253,8 +253,15 @@ class Live:
                                (w["slug"], side, round(p_side, 4), round(cost, 4), stake, proven, Jsonb(detail))).fetchone()
         if row is None:
             return None  # already signalled this window and side
+        from app.updown import autotrade
+
+        try:
+            shadow = autotrade.on_signal(self.s, signal_id=row["id"], slug=w["slug"], side=side, price=cost, stake=stake, proven=proven)
+        except Exception:  # noqa: BLE001 - the shadow book must never stop the ping
+            log.exception("shadow trade failed")
+            shadow = {"action": "error"}
         payload = {"id": row["id"], "slug": w["slug"], "side": side, "p": p_side, "cost": cost, "stake": stake, "proven": proven,
-                   "end": w["end"], **detail}
+                   "end": w["end"], "shadow": shadow, **detail}
         if self.notify:
             try:
                 self.notify(signal_text(payload), payload)
@@ -282,6 +289,14 @@ class Live:
                                            price_to_beat = coalesce(%s, price_to_beat) where slug = %s and outcome is null""",
                                  (u.outcome, u.final_price, u.price_to_beat, u.slug))
                 done.append({"slug": u.slug, "outcome": u.outcome, "label": label(u)})
+                try:
+                    from app.updown import autotrade
+                    for t in autotrade.settle(u.slug, u.outcome):
+                        if self.say:
+                            self.say(f"Shadow trade {t['side'].upper()} on {label(u)}: {'won' if t['won'] else 'lost'} "
+                                     f"{'+' if t['pnl'] >= 0 else '-'}${abs(t['pnl']):.2f} (no real money).")
+                except Exception:  # noqa: BLE001
+                    log.exception("could not settle shadow trades for %s", u.slug)
                 if self.say:
                     try:
                         from app import assistant
@@ -289,6 +304,14 @@ class Live:
                     except Exception:  # noqa: BLE001
                         log.exception("could not settle bets for %s", u.slug)
         return done
+
+
+def _shadow(s: Settings) -> dict | None:
+    from app.updown import autotrade
+    try:
+        return autotrade.summary() | {"mode": s.autotrade_mode, "stopped": autotrade.stopped(), "text": autotrade.summary_text(s)}
+    except Exception:  # noqa: BLE001 - migration 16 not applied yet
+        return None
 
 
 def signal_text(p: dict) -> str:
@@ -304,6 +327,11 @@ def signal_text(p: dict) -> str:
         if p["stake"] and p["min_order_usd"] > p["stake"]:
             lines.append(f"Use a market order of ${p['stake']:.2f} (a limit order needs at least ${p['min_order_usd']:.2f}).")
         lines.append('Reply "in" when placed (or "in 2.50" for another amount), or "skip".')
+    sh = p.get("shadow") or {}
+    if sh.get("action") == "traded":
+        lines.append(f"Shadow auto-trade: ${sh['stake']:.2f} on {side} recorded (no real money).")
+    elif sh.get("action") == "skipped":
+        lines.append(f"Shadow auto-trade skipped: {sh['reason']}.")
     return "\n".join(lines)
 
 
@@ -373,4 +401,5 @@ def status(settings: Settings | None = None) -> dict:
         "record": {"settled": rec["settled"], "wins": rec["wins"], "pnl_per_dollar": round(float(rec["pnl"]), 3)},
         "daily": None if picks is None else picks["value"] | {"updated_at": picks["updated_at"]},
         "rule": {"prob": s.updown_alert_prob, "min_edge": s.updown_min_edge, "min_secs": s.updown_alert_min_secs},
+        "shadow": _shadow(s),
     }

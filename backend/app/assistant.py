@@ -38,6 +38,7 @@ Reply with:
 - /daily: today's daily plan now
 - /bets: your open bets
 - /pause, /resume: stop or restart pings
+- /shadow: how the bot's own (shadow) trades did; /stop and /go switch auto-trading off and on
 - /reset 20: start the bankroll fresh after a deposit or withdrawal
 Anything else: ask me in plain words.
 
@@ -146,6 +147,15 @@ def handle(s: Settings, text: str, now: datetime | None = None) -> str:
         return "Pings are back on."
     if t in ("/bets", "bets"):
         return bets_text()
+    if t in ("/stop", "stop trading"):
+        set_state("autotrade_stopped", True)
+        return "Auto-trading STOPPED: no more (shadow) trades until you send /go. Pings continue."
+    if t in ("/go", "go"):
+        set_state("autotrade_stopped", None)
+        return "Auto-trading is back on (shadow mode: no real money moves)."
+    if t in ("/shadow", "shadow"):
+        from app.updown import autotrade
+        return autotrade.summary_text(s)
     if m := re.fullmatch(rf"/?reset\s+{NUM}", t):
         st = bankroll.record(_num(m.group(1)), s, source="telegram", reset=True, note="reset from Telegram")
         return f"Fresh start: ${st['balance']:.2f}, all of it active, vault at $0. Your best is now ${st['peak']:.2f}."
@@ -221,6 +231,11 @@ def status_text(s: Settings) -> str:
         lines.append(f"Signals in the last 30 days: {r['wins']} right of {r['settled']}, {r['pnl_per_dollar']:+.2f} per $1.")
     if get_state("paused"):
         lines.append("Pings are PAUSED (send /resume).")
+    try:
+        from app.updown import autotrade
+        lines.append(autotrade.summary_text(s))
+    except Exception:  # noqa: BLE001
+        pass
     return "\n".join(lines)
 
 

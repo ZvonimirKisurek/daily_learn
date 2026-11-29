@@ -124,7 +124,7 @@ def test_backtest_counts_one_bet_per_window_and_side():
 @pytest.fixture
 def ud_db(db):
     with psycopg.connect(db, autocommit=True) as conn:
-        conn.execute("truncate updown_windows, updown_models, btc_candles_1m, bankroll, bets_placed, assistant_state, bitcoin_bets, bitcoin_predictions cascade")
+        conn.execute("truncate updown_windows, updown_models, btc_candles_1m, bankroll, bets_placed, assistant_state, auto_trades, bitcoin_bets, bitcoin_predictions cascade")
     return db
 
 
@@ -387,3 +387,41 @@ def test_the_telegram_bot_token_never_reaches_the_logs(caplog):
     caplog.handler.addFilter(Redact())
     logging.getLogger("httpx").warning("HTTP Request: %s", url)
     assert fake not in caplog.text and "bot<redacted>/getUpdates" in caplog.text
+
+
+def test_evidence_says_how_many_bets_prove_a_profit():
+    win_small = [0.148] * 18 + [-1.0] * 2                       # the first real backtest: 18 of 20, +0.66 per $1
+    e = md.evidence(win_small)
+    assert e["t_stat"] == pytest.approx(0.42, abs=0.01) and 250 < e["bets_needed"] < 350
+    assert md.evidence([0.1] * 5 + [-1.0] * 5)["bets_needed"] is None   # a losing rule: no amount of data proves it
+    assert md.evidence([0.5])["bets_needed"] is None
+
+
+@pytest.mark.integration
+def test_shadow_trades_respect_the_limits_the_off_switch_and_settle(ud_db):
+    from app import assistant
+    from app.updown import autotrade
+
+    s = S.model_copy(update={"autotrade_max_bet": 2.0, "autotrade_max_daily_loss": 3.0})
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        for i in range(4):
+            conn.execute("""insert into updown_windows (slug, minutes, start_at, end_at, up_token, down_token)
+                            values (%s, 5, now(), now() + interval '5 minutes', 'u', 'd')""", (f"w{i}",))
+    t = autotrade.on_signal(s, signal_id=None, slug="w0", side="up", price=0.8, stake=5.0, proven=False)
+    assert t["action"] == "traded" and t["stake"] == 2.0                              # capped at the max bet
+    assert autotrade.on_signal(s, signal_id=None, slug="w0", side="up", price=0.8, stake=1.0, proven=False)["action"] == "duplicate"
+    assert autotrade.settle("w0", "down") == [{"id": t["id"], "side": "up", "won": False, "pnl": -2.0}]
+    t2 = autotrade.on_signal(s, signal_id=None, slug="w1", side="down", price=0.5, stake=2.0, proven=True)
+    assert t2["stake"] == 1.0                                                         # only $1 left before the $3 daily limit
+    assert autotrade.settle("w1", "down")[0]["pnl"] == 1.0
+    assert "Auto-trading STOPPED" in assistant.handle(s, "/stop")
+    assert autotrade.on_signal(s, signal_id=None, slug="w2", side="up", price=0.8, stake=1.0, proven=True)["action"] == "skipped"
+    assistant.handle(s, "/go")
+    t3 = autotrade.on_signal(s, signal_id=None, slug="w2", side="up", price=0.8, stake=1.0, proven=True)
+    assert t3["action"] == "traded" and autotrade.settle("w2", "down")[0]["pnl"] == -1.0
+    assert "daily loss limit" in autotrade.on_signal(s, signal_id=None, slug="w3", side="up", price=0.8, stake=1.0, proven=True)["reason"]
+    m = autotrade.summary()
+    assert m["settled"] == 3 and m["won"] == 1 and m["pnl"] == -2.0 and m["proven_settled"] == 2
+    assert "1 won of 3 settled" in assistant.handle(s, "/shadow") and "No real money moved" in assistant.handle(s, "/shadow")
+    assert autotrade.on_signal(s.model_copy(update={"autotrade_mode": "off"}), signal_id=None, slug="w3", side="up", price=0.8, stake=1.0,
+                               proven=True)["action"] == "off"
