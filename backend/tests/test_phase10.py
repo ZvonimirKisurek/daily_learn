@@ -295,6 +295,9 @@ async def test_overdue_reviews_lock_new_work_until_answered(client, db):
     seed_articles()
     generate_today()
     ids = task_ids(db)
+    # Teach-back cards are due on the week's Sunday by design (app/mastery/cards.py), so on a Sunday they are due today.
+    # Move them out of the way: this test is about the lesson's own cards, and must pass on any weekday.
+    _sql(db, "update review_cards set due_on = %s where source = 'teachback'", TODAY + timedelta(days=7))
     assert (await client.get("/api/reviews")).json() == []  # nothing due yet: first reviews are tomorrow
     _sql(db, "update review_cards set due_on = %s where source = 'chapter'", TODAY - timedelta(days=1))
     status = (await client.get("/api/mastery")).json()
