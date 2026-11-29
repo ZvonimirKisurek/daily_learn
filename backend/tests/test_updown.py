@@ -124,7 +124,7 @@ def test_backtest_counts_one_bet_per_window_and_side():
 @pytest.fixture
 def ud_db(db):
     with psycopg.connect(db, autocommit=True) as conn:
-        conn.execute("truncate updown_windows, updown_models, btc_candles_1m, bankroll, bets_placed, assistant_state, auto_trades, bot_users, bitcoin_bets, bitcoin_predictions cascade")
+        conn.execute("truncate updown_windows, updown_models, btc_candles_1m, bankroll, bets_placed, assistant_state, auto_trades, bot_users, guest_fees, bitcoin_bets, bitcoin_predictions cascade")
     return db
 
 
@@ -484,3 +484,96 @@ def test_other_users_ask_get_approved_and_bet_from_their_own_bankroll(ud_db):
     assert "1 active, 1 waiting" not in assistant.handle(s, "/users") and "2 active, 1 waiting" in assistant.handle(s, "/users")
     assert "blocked" in assistant.handle(s, "/block 555", bot=bot) and "switched off" in to("555")[-1]
     assert assistant.gate(s, bot, "555", msg("/status")) is None and [c for c, _ in assistant.recipients(s)] == ["42"]
+
+
+def test_guest_fee_is_one_percent_of_profit():
+    from app import fees
+    assert fees.fee_for(S, 3.0, 0.9) == pytest.approx(0.0033) and fees.fee_for(S, 2.0, 0.5) == 0.02
+    assert fees.money(0.0033) == "$0.0033" and fees.money(5) == "$5.00"
+    ok = S.model_copy(update={"fee_wallet_address": "0x" + "ab" * 20, "fee_chain": "Polygon"})
+    assert fees.wallet_problem(ok) is None
+    assert "not set" in fees.wallet_problem(S)
+    assert "does not look like" in fees.wallet_problem(ok.model_copy(update={"fee_chain": "TRON"}))
+    assert "must be Polygon" in fees.wallet_problem(ok.model_copy(update={"fee_chain": "Ethereum"}))
+    assert fees.wallet_problem(ok.model_copy(update={"fee_chain": "tron", "fee_wallet_address": "T" + "A" * 33})) is None
+
+
+@pytest.mark.integration
+def test_guest_fees_tracked_off_then_billed_invoiced_paused_and_paid(ud_db):
+    from datetime import timedelta
+
+    from app import assistant, fees
+
+    base = {"telegram_bot_token": "x", "telegram_chat_id": "42", "fee_invoice_threshold": 0.01, "fee_grace_days": 7}
+    off = S.model_copy(update=base)
+    on = off.model_copy(update={"fees_enabled": True, "fee_pause_unpaid": True})
+    bot = assistant.Bot(on)
+    sent = []
+    bot.send = lambda chat, t: sent.append((str(chat), t))
+    to = lambda chat: [t for c, t in sent if c == chat]  # noqa: E731
+    assistant.set_user("555", "active", "Ana")
+
+    def bet(slug, stake=3.0, chat="555"):
+        with psycopg.connect(ud_db, autocommit=True) as conn:
+            conn.execute("insert into updown_windows (slug, minutes, start_at, end_at, up_token, down_token) values (%s, 5, now(), now(), 'u', 'd') on conflict do nothing", (slug,))
+            conn.execute("insert into bets_placed (market, side, stake, price, chat_id) values (%s, 'up', %s, 0.9, %s)", (slug, stake, chat))
+
+    # fees OFF: tracked for the owner only, never billed, guests see nothing
+    bet("w1")
+    bet("w1", 5.0, None)                                                                  # the owner's own bet pays no fee
+    assistant.on_resolved(off, "w1", "up", "BTC 5m", bot.notify)
+    assert "Fee" not in to("555")[0] and fees.owed("555") == 0
+    assert fees.balance("555")["preview"] == pytest.approx(0.0033) and fees.balance("42")["wins"] == 0
+    assert assistant.handle(off, "/fees", chat="555") == "No fees are charged right now."
+    assert "/fees" not in assistant.help_text(off, guest=True)
+    assert "OFF" in assistant.handle(off, "/fees") and "would have owed $0.0033" in assistant.handle(off, "/fees")
+    assert fees.maybe_invoice(off, bot, datetime.now(timezone.utc).timestamp()) == 0
+
+    # fees ON: a win accrues 1% of its profit, once
+    sent.clear()
+    bet("w2", 30.0)
+    assistant.on_resolved(on, "w2", "up", "BTC 5m", bot.notify)
+    assert "Fee (1% of the profit): $0.03" in to("555")[0] and fees.owed("555") == pytest.approx(0.0333)
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        bets = conn.execute("select id, side, stake, price, chat_id from bets_placed where market = 'w2'").fetchall()
+    assert fees.accrue(on, [dict(zip(("id", "side", "stake", "price", "chat_id"), b)) for b in bets], "up") == {}
+    assert "/pay" in assistant.help_text(on, guest=True) and "You owe $0.03" in assistant.handle(on, "/fees", chat="555")
+    assert "Only the owner" in assistant.handle(on, "/waive 555", chat="555")
+
+    # no wallet yet: no invoices, the owner hears why; with one, the guest gets an invoice
+    noon = datetime.now(timezone.utc).replace(hour=12).timestamp()
+    sent.clear()
+    assert fees.maybe_invoice(on, bot, noon) == 0 and "FEE_WALLET_ADDRESS is not set" in to("42")[0]
+    assert "has not set up payments" in assistant.handle(on, "/pay", chat="555")
+    wallet = "0x" + "ab" * 20
+    on = on.model_copy(update={"fee_wallet_address": wallet})
+    assistant.set_state("fee_invoice_day", None)
+    sent.clear()
+    assert fees.maybe_invoice(on, bot, noon) == 1
+    assert "Fee invoice: you owe $0.03" in to("555")[0] and wallet in to("555")[0] and "Sent 1 fee invoice" in to("42")[0]
+    assert fees.maybe_invoice(on, bot, noon) == 0                                         # once a day
+    assert wallet in assistant.handle(on, "/pay", chat="555")
+    assert "does not look like" in assistant.handle(on, "/paid hello", chat="555")
+    sent.clear()
+    tx = "0x" + "c" * 64
+    assert "asked the owner" in assistant.handle(on, f"/paid {tx}", chat="555", bot=bot)
+    assert f"polygonscan.com/tx/{tx}" in to("42")[0] and "/paid 555 0.03" in to("42")[0]
+
+    # overdue after the grace days: signals pause (only with the switch on)
+    assert [c for c, _ in assistant.recipients(on)] == ["42", "555"]
+    inv = assistant.get_state("fee_invoice:555")
+    assistant.set_state("fee_invoice:555", inv | {"at": (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()})
+    assert [c for c, _ in assistant.recipients(on)] == ["42"]
+    assert [c for c, _ in assistant.recipients(on.model_copy(update={"fee_pause_unpaid": False}))] == ["42", "555"]
+    assert "PAUSED" in assistant.handle(on, "/fees", chat="555") and "OVERDUE" in assistant.handle(on, "/fees")
+
+    # the owner confirms: paid up, invoice closed, signals back
+    sent.clear()
+    assert "now owe $0.00" in assistant.handle(on, "/paid 555", bot=bot)
+    assert "confirmed your payment" in to("555")[0] and fees.owed("555") == pytest.approx(0)
+    assert assistant.get_state("fee_invoice:555") is None and [c for c, _ in assistant.recipients(on)] == ["42", "555"]
+    assert fees.history("555")[0]["tx_ref"] == tx
+    bet("w3", 9.0)
+    assistant.on_resolved(on, "w3", "up", "BTC 5m", bot.notify)
+    assert "now owe $0.00" in assistant.handle(on, "/waive 555", bot=bot) and "waived" in to("555")[-1]
+    assert "owes nothing" in assistant.handle(on, "/waive 555")

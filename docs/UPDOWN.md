@@ -72,3 +72,19 @@ replies with your chat id), put `TELEGRAM_CHAT_ID` in `.env`, restart `updown` a
 stakes from **their own** bankroll, their own vault rule, bets, `/pause`; they place bets themselves on their own
 Polymarket account. Owner only: `/users`, `/approve`, `/block`, `/shadow`, `/stop`, `/go`. Guests can ask Claude free
 questions only with `TELEGRAM_GUEST_CLAUDE=true` (it uses your subscription). Needs migration 17.
+
+### Guest fees (`app/fees.py`, migration 18)
+
+Every winning bet a guest reports ("in") adds `FEE_RATE` (1%) of its **profit** to what they owe; your own bets pay
+nothing. A 1% cut of a small win costs less than any transfer, so nothing moves per bet: fees add up in the
+`guest_fees` ledger. Once a guest owes `FEE_INVOICE_THRESHOLD` ($5), or each week (`FEE_INVOICE_WEEKDAY`, Monday)
+when they owe at least `FEE_WEEKLY_MIN` ($1), the morning run sends them an invoice with your receive-only USDT
+address (`FEE_WALLET_ADDRESS` on `FEE_CHAIN`: Polygon, BSC or TRON; the address format is checked). They pay from
+their own wallet and reply `/paid <tx hash>`; you get an explorer link, check it, and confirm with
+`/paid ID [amount]` (or clear fees with `/waive ID [amount]`). Guests: `/fees`, `/pay`, `/paid <tx>`. Owner: `/fees`.
+With `FEE_PAUSE_UNPAID=true`, a guest whose invoice is unpaid after `FEE_GRACE_DAYS` (7) gets no signals until paid.
+
+**Off by default** (`FEES_ENABLED=false`): fees are still recorded, but as "would have owed" for you only; guests see
+nothing, get no invoices and are never paused. Turning it on bills only wins from then on. The bot never holds guest
+money and never needs a private key. On-chain matching (`fees.verify_onchain`) is a stub: you confirm payments by hand.
+Check the legal side in your country before charging anyone, and keep it off until the model is proven.

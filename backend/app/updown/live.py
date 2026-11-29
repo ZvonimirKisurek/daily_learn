@@ -370,6 +370,9 @@ def run_forever(settings: Settings | None = None, stop: threading.Event | None =
         try:
             live.tick(t0)
             daily.maybe_send(s, bot, t0)
+            if s.fees_enabled:
+                from app import fees
+                fees.maybe_invoice(s, bot, t0)
         except Exception:  # noqa: BLE001 - keep running through network blips and exchange hiccups
             log.exception("updown tick failed")
         stop.wait(max(1.0, s.updown_tick_seconds - (time.time() - t0)))
