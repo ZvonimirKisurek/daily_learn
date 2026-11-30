@@ -712,3 +712,49 @@ def test_three_shadow_agents_signal_fill_miss_settle_and_report(ud_db):
 def test_a_champion_trained_on_other_features_is_not_used():
     old = {"version": "old", "params": {"features": list(ft.FEATURES[:-1])}}
     assert not md.usable(old) and md.usable({"params": {"features": list(ft.FEATURES)}}) and not md.usable(None)
+
+
+@pytest.mark.integration
+def test_a_dead_feed_and_a_late_official_number_still_give_predictions(ud_db, monkeypatch):
+    from app.bitcoin import candles as cdl
+    from app.updown import live
+
+    now = float(int(datetime.now(timezone.utc).timestamp()) // 900 * 900 + 120)   # 2 minutes into both windows
+    start = int(now) // 900 * 900
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        series = synthetic_history(conn, days=0.5)
+        params = md.to_params("logistic", np.zeros(len(ft.FEATURES)), np.ones(len(ft.FEATURES)), [(np.zeros((len(ft.FEATURES), 1)), np.array([0.0]))])
+        conn.execute("insert into updown_models (version, kind, params, metrics, is_champion) values ('t1', 'logistic', %s, %s, true)",
+                     (json.dumps(params), json.dumps({"proven": False})))
+        conn.execute("update updown_windows set basis = 12.5 where start_at < to_timestamp(%s)", (start,))      # the gap measured lately
+    official: dict[str, float] = {}
+
+    def event(sl):
+        e = load("updown_15m_open.json")[0]
+        m = e["markets"][0]
+        minutes, st = int(sl.split("-")[2][:-1]), int(sl.split("-")[3])
+        e["slug"], m["cryptoMarketConfig"], m["closed"] = sl, {"duration": f"{minutes}m"}, False
+        m["eventStartTime"] = datetime.fromtimestamp(st, timezone.utc).isoformat()
+        m["endDate"] = datetime.fromtimestamp(st + minutes * 60, timezone.utc).isoformat()
+        m["outcomePrices"] = json.dumps(["0.5", "0.5"])
+        m["clobTokenIds"] = json.dumps([f"up{minutes}", f"down{minutes}"])
+        if sl in official:
+            e["eventMetadata"] = {"priceToBeat": 1.0, "finalPrice": official[sl]}
+        return e
+
+    monkeypatch.setattr(pm, "get_events", lambda http, slugs: [event(sl) for sl in slugs])
+    monkeypatch.setattr(pm, "get_book", lambda http, token: (0.49, 0.51))
+    monkeypatch.setattr(cdl, "spot", lambda http: 60_000.0)
+    monkeypatch.setattr(cdl, "sync", lambda http, a, b: 0)
+    lp = live.Live(S, http=None, feed=None)                                  # no Chainlink feed at all
+    snaps = {x["minutes"]: x for x in lp.tick(now)}
+    c0 = live.coinbase_at(series, start)
+    for m in (5, 15):                                                         # official number not out yet: Coinbase + recent gap
+        assert snaps[m]["k_source"] == "coinbase+basis" and snaps[m]["price_to_beat"] == pytest.approx(c0 + 12.5, abs=0.01)
+        assert snaps[m]["p_model"] is not None and snaps[m]["btc"] == pytest.approx(60_012.5)
+    official[pm.updown_slug(15, start - 900)] = 61_000.0                      # now Polymarket publishes the previous final price
+    snaps = {x["minutes"]: x for x in lp.tick(now + 20)}
+    assert snaps[15]["k_source"] == "official" and snaps[15]["price_to_beat"] == 61_000.0
+    assert snaps[5]["k_source"] == "coinbase+basis"                          # its own previous window is still unpublished
+    with psycopg.connect(ud_db) as conn:
+        assert conn.execute("select count(*) from updown_snapshots where source = 'live' and p_model is not null").fetchone()[0] == 4

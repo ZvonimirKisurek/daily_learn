@@ -16,6 +16,7 @@ import threading
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from statistics import median
 
 import httpx
 from psycopg.types.json import Jsonb
@@ -143,6 +144,8 @@ class Live:
         self.champ: dict | None = None
         self._t_candles = self._t_model = self._t_resolve = self._t_regime = 0.0
         self._agent_seen: set = set()  # (agent, slug, side) already signalled: spares the database a write per tick
+        self._db_basis: list[float] = []
+        self._t_db_basis = self._t_warn_feed = self._t_warn_price = 0.0
 
     # -- slow-changing inputs
     def refresh(self, now: float) -> None:
@@ -176,19 +179,45 @@ class Live:
                  "basis": None, "tried": 0.0}
             self.windows = {k: v for k, v in self.windows.items() if v["end"] > now - 3600} | {slug: w}
             self._agent_seen = {k for k in self._agent_seen if k[1] in self.windows}
-        if w["k"] is None and now - w["tried"] >= 15:
-            # Official numbers first (published only after a window ends, so usually not yet), then the live Chainlink
-            # feed's reading of the window start, which is what the market's page shows as "Price To Beat".
+        if w["k_source"] != "official" and now - w["tried"] >= 15 and self.series is not None:
+            # Official numbers first (the previous window's final price; Polymarket can take minutes to publish it),
+            # then the live Chainlink feed's reading of the window start (what the market's page shows as "Price To
+            # Beat"), then Coinbase at the start corrected by the recent Chainlink-Coinbase gap. An estimate is replaced
+            # by the official number as soon as it appears. Without the last fallback a dead feed meant no price to
+            # beat for minutes, so no prediction and no signal for most of every 5-minute window (2026-11-30).
             w["tried"] = now
             prev = pm.get_updown(self.http, minutes, start - minutes * 60)
-            k, source = (w["u"].price_to_beat, "official") if w["u"].price_to_beat else \
-                        (prev.final_price, "official") if prev and prev.final_price else \
-                        (self.feed_price_to_beat(start), "chainlink")
-            if k and self.series is not None:
-                w["k"], w["k_source"], w["basis"] = round(k, 2), source, basis_for(self.series, start, k)
+            official = w["u"].price_to_beat or (prev.final_price if prev and prev.final_price else None)
+            if official:
+                k, source, basis = official, "official", basis_for(self.series, start, official)
+            elif w["k"] is None and (k := self.feed_price_to_beat(start)):
+                source, basis = "chainlink", basis_for(self.series, start, k)
+            elif w["k"] is None and (c := coinbase_at(self.series, start)) is not None and (b := self.recent_basis(now)) is not None:
+                k, source, basis = c + b, "coinbase+basis", b
+            else:
+                k = None
+            if k:
+                w["k"], w["k_source"], w["basis"] = round(k, 2), source, basis if basis is not None else w["basis"]
                 with get_pool().connection() as conn:
-                    conn.execute("update updown_windows set price_to_beat = %s, basis = coalesce(basis, %s) where slug = %s", (k, w["basis"], slug))
+                    conn.execute("update updown_windows set price_to_beat = %s, basis = coalesce(%s, basis) where slug = %s",
+                                 (k, w["basis"] if source != "coinbase+basis" else None, slug))
+        if w["k"] is not None and w["basis"] is None and self.series is not None:
+            w["basis"] = basis_for(self.series, start, w["k"])  # the start candle can arrive a minute late
         return w
+
+    def recent_basis(self, now: float) -> float | None:
+        """The Chainlink-Coinbase gap measured in the last windows (median of up to 5). It moves slowly, so it is a fair
+        stand-in for a window whose own gap is not measured yet."""
+        vals = [w["basis"] for w in sorted(self.windows.values(), key=lambda w: -w["start"]) if w["basis"] is not None][:5]
+        if not vals:
+            if now - self._t_db_basis >= 60:
+                self._t_db_basis = now
+                with get_pool().connection() as conn:
+                    rows = conn.execute("""select basis from updown_windows where basis is not null and start_at > %s
+                                           order by start_at desc limit 5""", (_utc(now - 7200),)).fetchall()
+                self._db_basis = [float(r["basis"]) for r in rows]
+            vals = self._db_basis
+        return round(float(median(vals)), 2) if vals else None
 
     def feed_price_to_beat(self, start: float) -> float | None:
         if not self.feed:
@@ -201,12 +230,20 @@ class Live:
         live = self.feed.latest(now) if self.feed else None
         spot = live if live is not None else cdl.spot(self.http)
         out = []
+        if self.feed and live is None and now - self._t_warn_feed >= 300:
+            self._t_warn_feed = now
+            log.warning("updown: the Chainlink feed has no fresh price (connected=%s); using Coinbase + the measured gap", self.feed.connected)
         for minutes in pm.DURATIONS:
             try:
                 w = self.window(minutes, now)
                 if w:
-                    # Chainlink when the feed is live; otherwise Coinbase corrected by this window's measured gap
-                    price = spot if live is not None else (spot + w["basis"] if w["basis"] is not None else None)
+                    # Chainlink when the feed is live; otherwise Coinbase corrected by this window's measured gap (or the
+                    # recent gap, until this window's own is known)
+                    basis = w["basis"] if w["basis"] is not None else self.recent_basis(now) if w["k"] is not None else None
+                    price = spot if live is not None else (spot + basis if basis is not None else None)
+                    if price is None and now - self._t_warn_price >= 300:
+                        self._t_warn_price = now
+                        log.warning("updown %sm: no price to beat or no BTC price on its basis yet (k=%s): no prediction", minutes, w["k"])
                     out.append(self.observe(w, price, now, "chainlink" if live is not None else "coinbase+basis"))
             except (httpx.HTTPError, ValueError, KeyError) as exc:
                 log.warning("updown %sm tick failed: %r", minutes, exc)
