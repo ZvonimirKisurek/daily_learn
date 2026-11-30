@@ -65,6 +65,12 @@ def _updown(args) -> int:
         if r.get("status") == "trained":
             print("\n" + model.describe(r))
         return 0
+    if args.cmd == "updown-audit":
+        from app.updown import verify
+        with pm.client(s) as http:
+            r = verify.audit(http, days=args.days)
+        print(verify.audit_text(r))
+        return 1 if r["disagreements"] else 0
     if args.cmd == "updown-daily":
         with pm.client(s) as http:
             print(daily.text(s, daily.refresh(s, http)))
@@ -156,6 +162,8 @@ def main() -> int:
     bf = sub.add_parser("updown-backfill", help="download finished 5m/15m windows (result + minute prices) for training")
     bf.add_argument("--days", type=float, default=7, help="how far back (default 7 days, ~10 minutes to download)")
     sub.add_parser("updown-train", help="train the 5m/15m model now and print its validation report")
+    au = sub.add_parser("updown-audit", help="re-check every settled shadow trade against Polymarket's official result + Coinbase")
+    au.add_argument("--days", type=float, default=7, help="how far back (default 7 days)")
     sub.add_parser("updown-daily", help="print today's daily plan (the morning message) without sending it")
     tg = sub.add_parser("telegram-test", help="send a test message to your Telegram chat")
     tg.add_argument("--text", default="Test from MLE-Sprint: the assistant can reach you.")

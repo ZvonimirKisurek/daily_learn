@@ -27,6 +27,7 @@ from app.config import Settings, get_settings
 from app.db import get_pool
 from app.updown import features as ft
 from app.updown import model as md
+from app.updown import verify
 
 log = logging.getLogger(__name__)
 ET = "America/New_York"
@@ -288,12 +289,14 @@ class Live:
                                            price_to_beat = coalesce(%s, price_to_beat) where slug = %s and outcome is null""",
                                  (u.outcome, u.final_price, u.price_to_beat, u.slug))
                 done.append({"slug": u.slug, "outcome": u.outcome, "label": label(u)})
+                c = self.cross_check(u)
                 try:
                     from app.updown import autotrade
                     for t in autotrade.settle(u.slug, u.outcome):
                         if self.say:
                             self.say(f"Shadow trade {t['side'].upper()} on {label(u)}: {'won' if t['won'] else 'lost'} "
-                                     f"{'+' if t['pnl'] >= 0 else '-'}${abs(t['pnl']):.2f} (no real money).")
+                                     f"{'+' if t['pnl'] >= 0 else '-'}${abs(t['pnl']):.2f} (no real money)."
+                                     + (f"\n{verify.text(label(u), c)}" if c else ""))
                 except Exception:  # noqa: BLE001
                     log.exception("could not settle shadow trades for %s", u.slug)
                 if self.say:
@@ -303,6 +306,21 @@ class Live:
                     except Exception:  # noqa: BLE001
                         log.exception("could not settle bets for %s", u.slug)
         return done
+
+    def cross_check(self, u: pm.UpDown) -> dict | None:
+        """Second opinions on an official result (app/updown/verify.py); a failure here never blocks settlement."""
+        try:
+            start, end = u.start.timestamp(), u.end.timestamp()
+            feed = self.feed
+            c = verify.check(u.outcome, price_to_beat=u.price_to_beat, final_price=u.final_price,
+                             feed_start=feed.twap(start, 60) if feed else None, feed_end=feed.twap(end, 60) if feed else None,
+                             coinbase_start=coinbase_at(self.series, start) if self.series is not None else None,
+                             coinbase_end=coinbase_at(self.series, end) if self.series is not None else None)
+            verify.record(u.slug, c)
+            return c
+        except Exception:  # noqa: BLE001 - migration 19 not applied yet, or a reading failed
+            log.exception("settlement cross-check failed for %s", u.slug)
+            return None
 
 
 def _guests() -> int:

@@ -231,6 +231,9 @@ def test_live_tick_signal_placed_bet_resolution_and_the_vault(ud_db, monkeypatch
         bet = conn.execute("select status, payout from bets_placed").fetchone()
     assert bet[0] == "won" and float(bet[1]) == pytest.approx(2 / sig["cost"], abs=0.01)
     assert "UP won. You won $" in sent[-1] and "Reply with your exact balance" in sent[-1]
+    with psycopg.connect(ud_db) as conn:   # every resolved window gets a cross-check row; the shadow message names the source
+        chk = conn.execute("select official, mismatch from updown_settlement_checks where slug = %s", (sig["slug"],)).fetchone()
+    assert chk == ("up", False) and any("UP (Polymarket official result)" in t for t in sent)
 
     # the vault rule: best was $10; reporting $14 sets aside half of the $4 above it
     reply = assistant.handle(S, "14")
@@ -577,3 +580,55 @@ def test_guest_fees_tracked_off_then_billed_invoiced_paused_and_paid(ud_db):
     assistant.on_resolved(on, "w3", "up", "BTC 5m", bot.notify)
     assert "now owe $0.00" in assistant.handle(on, "/waive 555", bot=bot) and "waived" in to("555")[-1]
     assert "owes nothing" in assistant.handle(on, "/waive 555")
+
+
+def test_settlement_check_follows_polymarkets_rule_and_flags_disagreements():
+    from app.updown import verify
+
+    ok = verify.check("up", price_to_beat=90_000.0, final_price=90_100.0, feed_start=90_001.0, feed_end=90_099.0,
+                      coinbase_start=90_030.0, coinbase_end=90_150.0)
+    assert ok["mismatch"] is False and ok["note"] is None and ok["meta_outcome"] == ok["feed_outcome"] == ok["coinbase_outcome"] == "up"
+    assert verify.verdict(90_000.0, 90_000.0) == "up"                                    # a tie is Up
+    close = verify.check("down", price_to_beat=90_000.0, final_price=89_990.0, coinbase_start=90_020.0, coinbase_end=90_025.0)
+    assert close["mismatch"] and "coinbase says UP" in close["note"] and "close call" in close["note"]
+    assert verify.check("up", price_to_beat=None, final_price=None)["mismatch"] is False   # nothing to compare: no false alarm
+    line = verify.text("BTC 5m, 8:00-8:05 AM ET", close)
+    assert "DOWN (Polymarket official result)" in line and "$90,000.00 -> $89,990.00" in line and "CHECK:" in line
+
+
+def test_audit_recomputes_booked_shadow_results_from_the_official_outcome(ud_db, monkeypatch):
+    from app.updown import verify
+
+    t0 = (int(datetime.now(timezone.utc).timestamp()) // 300 - 4) * 300
+    slugs = [pm.updown_slug(5, t0 + i * 300) for i in range(3)]
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        for i, sl in enumerate(slugs):
+            conn.execute("""insert into updown_windows (slug, minutes, start_at, end_at, up_token, down_token)
+                            values (%s, 5, to_timestamp(%s), to_timestamp(%s), 'u', 'd')""", (sl, t0 + i * 300, t0 + i * 300 + 300))
+        # booked: won, won, won. Officially the last one went DOWN, so it was booked wrong.
+        for sl in slugs:
+            conn.execute("insert into auto_trades (mode, slug, side, stake, price, proven, status, pnl) values ('shadow', %s, 'up', 2, 0.9, false, 'won', 0.22)", (sl,))
+
+    def event(sl, outcome, ptb, final):
+        e = load("updown_15m_open.json")[0]
+        m = e["markets"][0]
+        start = int(sl.split("-")[3])
+        e["slug"], m["cryptoMarketConfig"], m["closed"] = sl, {"duration": "5m"}, True
+        m["eventStartTime"] = datetime.fromtimestamp(start, timezone.utc).isoformat()
+        m["endDate"] = datetime.fromtimestamp(start + 300, timezone.utc).isoformat()
+        m["outcomePrices"] = json.dumps(["1", "0"] if outcome == "up" else ["0", "1"])
+        e["eventMetadata"] = {"priceToBeat": ptb, "finalPrice": final}
+        return e
+
+    evs = [event(slugs[0], "up", 90_000, 90_200), event(slugs[1], "up", 90_200, 90_210), event(slugs[2], "down", 90_210, 90_100)]
+    monkeypatch.setattr(pm, "get_events", lambda http, s: [e for e in evs if e["slug"] in s])
+    times = np.arange(t0 - 120, t0 + 1200, 60, dtype=np.int64)
+    series = Series(times, np.full(len(times), 90_000.0) + (times - t0) * 0.1)   # Coinbase drifting up all the time
+    r = verify.audit(None, days=1, series=series)
+    assert r["settled"] == 3 and r["won"] == 2 and r["avg_price"] == pytest.approx(0.9)
+    assert r["pnl"] == pytest.approx(2 * 2 * (1 / 0.9 - 1) - 2, abs=0.01)
+    bad = {d["slug"]: d for d in r["disagreements"]}
+    assert bad[slugs[2]]["booked"] == "won" and bad[slugs[2]]["should_be"] == "lost" and "coinbase says UP" in bad[slugs[2]]["check"]["note"]
+    assert slugs[0] not in bad
+    out = verify.audit_text(r)
+    assert "Won 2 of 3" in out and "break-even win rate is 90.0%" in out and "official says lost" in out
