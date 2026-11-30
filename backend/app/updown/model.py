@@ -79,7 +79,7 @@ def load_regime() -> ft.Regime:
 
 def matrix(rows: list[dict], candles: cdl.Series, regime: ft.Regime) -> dict:
     """Rows -> X, y and what evaluation needs (window, market price, costs, time left), thinned to ROW_SPACING_S."""
-    X, y, win, pm, pa, up_cost, down_cost, left, ats = [], [], [], [], [], [], [], [], []
+    X, y, win, pm, pa, up_cost, down_cost, left, ats, real = [], [], [], [], [], [], [], [], [], []
     last: dict[str, float] = {}
     for r in rows:
         at = float(r["at"])
@@ -95,15 +95,18 @@ def matrix(rows: list[dict], candles: cdl.Series, regime: ft.Regime) -> dict:
         X.append(x); y.append(1 if r["outcome"] == "up" else 0); win.append(float(r["start"]) + int(r["minutes"]) / 100)
         pm.append(float(r["up_price"])); pa.append(p_an); up_cost.append(side_cost(ua, rate, expo)); down_cost.append(side_cost(da, rate, expo))
         left.append(float(r["end_"]) - at); ats.append(at)
+        real.append(live and r["down_ask"] is not None)
     X = np.array(X)
     zt = X[:, ft.FEATURES.index("z_twap")] if len(X) else np.array([])
     return {"X": X, "y": np.array(y), "window": np.array(win), "p_market": np.array(pm), "p_analytic": np.array(pa),
             "p_analytic_twap": np.array([_N.cdf(float(v)) for v in zt]),
-            "up_cost": up_cost, "down_cost": down_cost, "secs_left": np.array(left), "at": np.array(ats)}
+            "up_cost": up_cost, "down_cost": down_cost, "secs_left": np.array(left), "at": np.array(ats), "real": np.array(real, dtype=bool)}
 
 
 # ----------------------------------------------------------------------------------------------- scoring
 def scores(p: np.ndarray, y: np.ndarray) -> dict:
+    if len(y) == 0:
+        return {"n": 0, "log_loss": None, "brier": None, "accuracy": None, "sure90_n": 0, "sure90_hit": None}
     p = np.clip(p, 1e-4, 1 - 1e-4)
     sure = np.maximum(p, 1 - p) >= 0.9
     return {"n": int(len(y)), "log_loss": round(float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))), 5),
@@ -244,14 +247,20 @@ def train(settings: Settings | None = None, *, min_windows: int = 60) -> dict:
 
     base = {"market": scores(d["p_market"][va], d["y"][va]), "analytic": scores(d["p_analytic"][va], d["y"][va]),
             "analytic_twap": scores(d["p_analytic_twap"][va], d["y"][va])}
-    dv = {k: (v[va] if isinstance(v, np.ndarray) else [x for x, m in zip(v, va) if m]) for k, v in d.items()}
+    # Bets are only replayed where real order-book asks were recorded (the live loop). Backfilled history has minute
+    # trade prices that can lag BTC by a minute: "buying" at them is buying the past, and it made a 0.56 average price
+    # with a 99% hit rate look possible (2026-11-30). Those rows still teach the model; they never judge its bets.
+    lv = va & d["real"]
+    dv = {k: (v[lv] if isinstance(v, np.ndarray) else [x for x, m in zip(v, lv) if m]) for k, v in d.items()}
     cands = {}
     for kind in ("logistic", "mlp"):
         params = fit(kind, d["X"][tr], d["y"][tr])
         p = predict(params, d["X"][va])
-        cands[kind] = (params, scores(p, d["y"][va]), backtest(p, dv, s), p)
+        cands[kind] = (params, scores(p, d["y"][va]), backtest(p[d["real"][va]], dv, s), p[d["real"][va]])
     kind = min(cands, key=lambda k: cands[k][1]["log_loss"])
     params, sc, bt, p_va = cands[kind]
+    live = {"model": scores(p_va, dv["y"]), "market": scores(dv["p_market"], dv["y"]), "rows": int(lv.sum()),
+            "windows": int(len(np.unique(dv["window"])))}
     from app.updown.agents import PROFILES
     profiles = {pr.name: backtest(p_va, dv, s, pr) for pr in PROFILES}
     news = news_value(kind, d["X"][tr], d["y"][tr], d["X"][va], d["y"][va], sc["log_loss"])
@@ -261,9 +270,10 @@ def train(settings: Settings | None = None, *, min_windows: int = 60) -> dict:
     if current and current["params"].get("features") == list(ft.FEATURES):
         cur_ll = scores(predict(current["params"], d["X"][va]), d["y"][va])["log_loss"]
     promote = cur_ll is None or sc["log_loss"] <= cur_ll + 1e-4
-    proven = bool(sc["log_loss"] < base["market"]["log_loss"] and bt["bets"] >= s.updown_trust_min_bets and bt["pnl_per_dollar"] > 0)
+    proven = bool(live["model"]["log_loss"] is not None and live["model"]["log_loss"] < live["market"]["log_loss"]
+                  and bt["bets"] >= s.updown_trust_min_bets and bt["pnl_per_dollar"] > 0)
     metrics = {"windows_train": int(len(np.unique(d["window"][tr]))), "windows_validation": int(len(np.unique(d["window"][va]))),
-               "rows_train": int(tr.sum()), "rows_validation": int(va.sum()), "model": sc, "baselines": base, "backtest": bt,
+               "rows_train": int(tr.sum()), "rows_validation": int(va.sum()), "model": sc, "baselines": base, "live": live, "backtest": bt,
                "other": {k: v[1] for k, v in cands.items() if k != kind}, "champion_log_loss_before": cur_ll,
                "promoted": promote, "proven": proven, "profiles": profiles, "news": news, "alert_rule": {"prob": s.updown_alert_prob, "min_edge": s.updown_min_edge,
                                                                      "min_secs": s.updown_alert_min_secs}}
@@ -305,8 +315,15 @@ def describe(metrics: dict) -> str:
                 f". With {bt['bets']} bets the profit is unlikely to be luck (t = {bt['t_stat']})")
     elif bt["bets"] and bt.get("t_stat") is not None:
         hit += ". The rule does not make money yet, so more bets of the same kind will not prove it"
+    lv = metrics.get("live")
+    real = ""
+    if lv is not None:
+        real = (f" On the {lv['windows']} of them with real order-book prices: log loss {lv['model']['log_loss']:.3f} vs the market's "
+                f"{lv['market']['log_loss']:.3f}." if lv["model"]["log_loss"] is not None else
+                " None of them has real order-book prices yet, so no bet can be replayed.")
     return (f"Trained on {metrics['windows_train']} windows, tested on the newest {metrics['windows_validation']}. Accuracy "
             f"{m['accuracy'] * 100:.1f}% (market {mk['accuracy'] * 100:.1f}%), log loss {m['log_loss']:.3f} vs the market's "
-            f"{mk['log_loss']:.3f} (lower is better). Backtest of the >= {metrics['alert_rule']['prob'] * 100:.0f}% rule{hit}. {verdict}")
+            f"{mk['log_loss']:.3f} (lower is better).{real} Backtest of the >= {metrics['alert_rule']['prob'] * 100:.0f}% rule "
+            f"at real asks{hit}. {verdict}")
 
 

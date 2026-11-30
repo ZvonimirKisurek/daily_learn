@@ -170,6 +170,14 @@ def test_training_reports_honestly_and_promotes_a_champion(ud_db):
     assert set(r["profiles"]) == {"pessimistic", "realistic", "optimistic"} and r["baselines"]["analytic_twap"]["n"] == r["model"]["n"]
     assert all("missed" in b and "avg_price" in b for b in r["profiles"].values())
     assert r["news"]["log_loss_without"] is not None                       # the news on/off comparison ran
+    # history has trade prices, not real asks: it trains the model but never judges its bets or makes it "proven"
+    assert r["live"]["rows"] == 0 and r["backtest"]["bets"] == 0 and not r["proven"]
+    assert "None of them has real order-book prices" in md.describe(r)
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        conn.execute("""update updown_snapshots set source = 'live', up_ask = least(up_price + 0.01, 0.99), down_ask = least(1.01 - up_price, 0.99)
+                        where at > now() - interval '6 hours'""")
+    r2 = md.train(S, min_windows=40)
+    assert r2["live"]["rows"] > 0 and r2["live"]["market"]["log_loss"] is not None and "with real order-book prices" in md.describe(r2)
     again = md.train(S, min_windows=40)
     assert again["champion_log_loss_before"] is not None                    # judged against the current champion
 
