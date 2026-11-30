@@ -208,14 +208,18 @@ class Live:
     def recent_basis(self, now: float) -> float | None:
         """The Chainlink-Coinbase gap measured in the last windows (median of up to 5). It moves slowly, so it is a fair
         stand-in for a window whose own gap is not measured yet."""
-        vals = [w["basis"] for w in sorted(self.windows.values(), key=lambda w: -w["start"]) if w["basis"] is not None][:5]
+        vals = [w["basis"] for w in sorted(self.windows.values(), key=lambda w: -w["start"])
+                if w["basis"] is not None and w["k_source"] != "coinbase+basis"][:5]
         if not vals:
-            if now - self._t_db_basis >= 60:
+            if now - self._t_db_basis >= 60 and self.series is not None:
                 self._t_db_basis = now
-                with get_pool().connection() as conn:
-                    rows = conn.execute("""select basis from updown_windows where basis is not null and start_at > %s
-                                           order by start_at desc limit 5""", (_utc(now - 7200),)).fetchall()
-                self._db_basis = [float(r["basis"]) for r in rows]
+                with get_pool().connection() as conn:   # finished windows carry the official start price
+                    rows = conn.execute("""select extract(epoch from start_at) as s, price_to_beat, basis from updown_windows
+                                           where outcome is not null and price_to_beat is not null and start_at > %s
+                                           order by start_at desc limit 10""", (_utc(now - 6 * 3600),)).fetchall()
+                gaps = [float(r["basis"]) if r["basis"] is not None else basis_for(self.series, float(r["s"]), float(r["price_to_beat"]))
+                        for r in rows]
+                self._db_basis = [g for g in gaps if g is not None][:5]
             vals = self._db_basis
         return round(float(median(vals)), 2) if vals else None
 
@@ -334,10 +338,14 @@ class Live:
             except (ValueError, KeyError, IndexError):
                 continue
             if u.outcome:
+                # The official start price against Coinbase at the start: the gap the next windows fall back on while
+                # the Chainlink feed is silent (recent_basis).
+                gap = basis_for(self.series, u.start.timestamp(), u.price_to_beat) if self.series is not None else None
                 with get_pool().connection() as conn:
                     conn.execute("""update updown_windows set outcome = %s, resolved_at = now(), final_price = %s,
-                                           price_to_beat = coalesce(%s, price_to_beat) where slug = %s and outcome is null""",
-                                 (u.outcome, u.final_price, u.price_to_beat, u.slug))
+                                           price_to_beat = coalesce(%s, price_to_beat), basis = coalesce(basis, %s)
+                                    where slug = %s and outcome is null""",
+                                 (u.outcome, u.final_price, u.price_to_beat, gap, u.slug))
                 done.append({"slug": u.slug, "outcome": u.outcome, "label": label(u)})
                 c = self.cross_check(u)
                 try:

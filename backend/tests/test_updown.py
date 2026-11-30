@@ -758,3 +758,8 @@ def test_a_dead_feed_and_a_late_official_number_still_give_predictions(ud_db, mo
     assert snaps[5]["k_source"] == "coinbase+basis"                          # its own previous window is still unpublished
     with psycopg.connect(ud_db) as conn:
         assert conn.execute("select count(*) from updown_snapshots where source = 'live' and p_model is not null").fetchone()[0] == 4
+    with psycopg.connect(ud_db, autocommit=True) as conn:                     # no stored gaps: measured from finished windows
+        conn.execute("update updown_windows set basis = null where outcome is not null")
+    fresh = live.Live(S, http=None, feed=None)
+    fresh.series = series
+    assert fresh.recent_basis(now) == pytest.approx(0.0, abs=0.01)           # synthetic price to beat = Coinbase at the start
