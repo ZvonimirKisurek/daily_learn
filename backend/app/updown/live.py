@@ -142,6 +142,7 @@ class Live:
         self.regime: ft.Regime | None = None
         self.champ: dict | None = None
         self._t_candles = self._t_model = self._t_resolve = self._t_regime = 0.0
+        self._agent_seen: set = set()  # (agent, slug, side) already signalled: spares the database a write per tick
 
     # -- slow-changing inputs
     def refresh(self, now: float) -> None:
@@ -152,7 +153,11 @@ class Live:
             self.series = cdl.load(_utc(now - 1441 * 60 - 120), _utc(now + 60))
             self._t_candles = now
         if now - self._t_model >= 300:
-            self.champ = md.champion()
+            ch = md.champion()
+            if ch is not None and not md.usable(ch):
+                log.warning("updown: champion %s was trained on other features; no predictions until the next training", ch["version"])
+                ch = None
+            self.champ = ch
             self._t_model = now
         if now - self._t_regime >= 3600:
             self.regime = md.load_regime()
@@ -170,6 +175,7 @@ class Live:
             w = {"slug": slug, "minutes": minutes, "start": start, "end": u.end.timestamp(), "u": u, "k": None, "k_source": None,
                  "basis": None, "tried": 0.0}
             self.windows = {k: v for k, v in self.windows.items() if v["end"] > now - 3600} | {slug: w}
+            self._agent_seen = {k for k in self._agent_seen if k[1] in self.windows}
         if w["k"] is None and now - w["tried"] >= 15:
             # Official numbers first (published only after a window ends, so usually not yet), then the live Chainlink
             # feed's reading of the window start, which is what the market's page shows as "Price To Beat".
@@ -229,9 +235,16 @@ class Live:
             conn.execute("""insert into updown_snapshots (slug, at, btc, up_price, up_ask, down_ask, source, p_model, model_version)
                             values (%s,%s,%s,%s,%s,%s,'live',%s,%s) on conflict (slug, at) do nothing""",
                          (w["slug"], _utc(now), snap["btc"], up_price, up_ask, down_ask, snap["p_model"], self.champ["version"] if self.champ else None))
+        up_cost = md.side_cost(up_ask, u.fee_rate, u.fee_exponent)
+        down_cost = md.side_cost(down_ask, u.fee_rate, u.fee_exponent)
+        try:
+            from app.updown import agents
+            snap["agents"] = agents.on_tick(self.s, slug=w["slug"], minutes=w["minutes"], secs_left=w["end"] - now, p_up=snap["p_model"],
+                                            up_cost=up_cost, down_cost=down_cost, now=now,
+                                            model_version=self.champ["version"] if self.champ else None, seen=self._agent_seen)
+        except Exception:  # noqa: BLE001 - migration 20 not applied yet; the agents must never stop the loop
+            log.exception("shadow agents failed")
         if snap["p_model"] is not None:
-            up_cost = md.side_cost(up_ask, u.fee_rate, u.fee_exponent)
-            down_cost = md.side_cost(down_ask, u.fee_rate, u.fee_exponent)
             sig = md.signal(snap["p_model"], up_cost, down_cost, w["end"] - now, self.s)
             if sig:
                 snap["signal"] = self.fire(w, snap, sig, up_cost, down_cost)
@@ -299,6 +312,11 @@ class Live:
                                      + (f"\n{verify.text(label(u), c)}" if c else ""))
                 except Exception:  # noqa: BLE001
                     log.exception("could not settle shadow trades for %s", u.slug)
+                try:
+                    from app.updown import agents
+                    agents.settle(u.slug, u.outcome)
+                except Exception:  # noqa: BLE001 - migration 20 not applied yet
+                    log.exception("could not settle shadow agents for %s", u.slug)
                 if self.say:
                     try:
                         from app import assistant

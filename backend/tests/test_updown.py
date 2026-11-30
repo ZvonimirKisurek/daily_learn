@@ -167,6 +167,9 @@ def test_training_reports_honestly_and_promotes_a_champion(ud_db):
     assert r["model"]["log_loss"] >= r["baselines"]["market"]["log_loss"] - 0.05
     ch = md.champion()
     assert ch["version"] == r["version"] and "Trained on" in md.describe(ch["metrics"])
+    assert set(r["profiles"]) == {"pessimistic", "realistic", "optimistic"} and r["baselines"]["analytic_twap"]["n"] == r["model"]["n"]
+    assert all("missed" in b and "avg_price" in b for b in r["profiles"].values())
+    assert r["news"]["log_loss_without"] is not None                       # the news on/off comparison ran
     again = md.train(S, min_windows=40)
     assert again["champion_log_loss_before"] is not None                    # judged against the current champion
 
@@ -216,7 +219,9 @@ def test_live_tick_signal_placed_bet_resolution_and_the_vault(ud_db, monkeypatch
     snaps = lp.tick(now)
     by_min = {x["minutes"]: x for x in snaps}
     assert set(by_min) == {5, 15} and by_min[15]["p_model"] == pytest.approx(0.9707, abs=1e-3) and by_min[15]["secs_left"] == 300
-    assert by_min[15]["price_to_beat"] == 59_900.0                                      # the previous window's official final price
+    assert by_min[15]["price_to_beat"] == 59_900.0
+    acts = {(e["agent"], e["action"]) for e in by_min[15]["agents"]}
+    assert acts == {("optimistic", "open"), ("realistic", "signal"), ("pessimistic", "signal")}          # instant vs delayed fills                                      # the previous window's official final price
     assert by_min[15]["btc_index"] == pytest.approx(60_000 + lp.windows[by_min[15]["slug"]]["basis"])   # Coinbase + basis
     sig = by_min[15]["signal"]
     assert sig and sig["side"] == "up" and sig["proven"] and sig["cost"] == pytest.approx(0.89 + 0.05 * 0.89 * 0.11, abs=1e-4)
@@ -632,3 +637,70 @@ def test_audit_recomputes_booked_shadow_results_from_the_official_outcome(ud_db,
     assert slugs[0] not in bad
     out = verify.audit_text(r)
     assert "Won 2 of 3" in out and "break-even win rate is 90.0%" in out and "official says lost" in out
+
+
+def test_twap_settlement_leaves_less_uncertainty_than_the_spot_price():
+    assert ft.twap_seconds_left(120) == pytest.approx(80)                     # 2 min left: 80 s of random walk, not 120
+    assert ft.twap_seconds_left(60) == pytest.approx(20) == ft.twap_seconds_left(60 - 1e-9)   # continuous at the average's start
+    assert ft.twap_seconds_left(30) == pytest.approx(30 ** 3 / (3 * 60 ** 2))  # half of the average already fixed
+    n = 200
+    s = Series(np.arange(n, dtype=np.int64) * 60, 60_000 * np.exp(np.cumsum(np.full(n, 1e-5))))
+    x, _ = ft.build(at=150 * 60, start=148 * 60, end=152 * 60, minutes=5, price=60_050.0, price_to_beat=60_000.0, p_market=0.7,
+                    candles=s, regime=ft.Regime([], [], []))
+    assert x[ft.FEATURES.index("z_twap")] > x[ft.FEATURES.index("z")] > 0
+
+
+def test_agent_backtest_fills_late_at_the_later_price_or_misses():
+    from app.updown.agents import BY_NAME
+
+    d = {"y": np.array([1, 1, 1, 0]), "window": np.array([1.0, 1.0, 1.0, 2.0]), "at": np.array([0.0, 10.0, 30.0, 0.0]),
+         "up_cost": [0.80, 0.82, 0.86, 0.80], "down_cost": [0.2, 0.2, 0.2, 0.2], "secs_left": np.array([300, 290, 270, 300])}
+    p = np.array([0.97, 0.97, 0.97, 0.97])
+    opt = md.backtest(p, d, S, BY_NAME["optimistic"])
+    assert opt["bets"] == 2 and opt["avg_price"] == pytest.approx(0.80)          # instant, at the signal's price
+    real = md.backtest(p, d, S, BY_NAME["realistic"])                              # 20 s later: the row at 30 s, +1c
+    assert real["bets"] == 1 and real["missed"] == 1 and real["avg_price"] == pytest.approx(0.87)
+    assert real["pnl_per_dollar"] == pytest.approx(1 / 0.87 - 1, abs=1e-3)
+    pess = md.backtest(p, d, S, BY_NAME["pessimistic"])                            # 60 s later: no row left in either window
+    assert pess["bets"] == 0 and pess["missed"] == 2
+
+
+def test_three_shadow_agents_signal_fill_miss_settle_and_report(ud_db):
+    from app.updown import agents
+
+    t0 = (int(datetime.now(timezone.utc).timestamp()) // 300 - 2) * 300
+    slug = pm.updown_slug(5, t0)
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        conn.execute("""insert into updown_windows (slug, minutes, start_at, end_at, up_token, down_token)
+                        values (%s, 5, to_timestamp(%s), to_timestamp(%s), 'u', 'd')""", (slug, t0, t0 + 300))
+    s = S.model_copy(update={"autotrade_max_bet": 2.0})
+    seen: set = set()
+    tick = lambda at, p, up: agents.on_tick(s, slug=slug, minutes=5, secs_left=t0 + 300 - at, p_up=p, up_cost=up, down_cost=0.2,  # noqa: E731
+                                            now=at, model_version="m1", seen=seen)
+    ev = tick(t0 + 200, 0.95, 0.91)          # 95% sure, cost 0.91: optimistic and realistic, not pessimistic (needs 5 pts edge)
+    assert {(e["agent"], e["action"]) for e in ev} == {("optimistic", "open"), ("realistic", "signal")}
+    assert tick(t0 + 210, 0.95, 0.91) == []                                      # same window and side: nothing new, no fill yet
+    ev = tick(t0 + 225, 0.98, 0.92)          # now sure enough for pessimistic (fills 60 s later); realistic's 20 s have passed
+    assert ev == [{"agent": "pessimistic", "side": "up", "action": "signal", "price": None},
+                  {"agent": "realistic", "side": "up", "action": "open", "price": 0.93}]
+    out = agents.settle(slug, "up")                                              # pessimistic's 60 s never came: missed
+    assert {(o["agent"], o["won"]) for o in out} == {("optimistic", True), ("realistic", True)}
+    with psycopg.connect(ud_db) as conn:
+        st = dict(conn.execute("select agent, status from agent_trades").fetchall())
+        price = dict(conn.execute("select agent, price from agent_trades").fetchall())
+    assert st == {"optimistic": "won", "realistic": "won", "pessimistic": "missed"}
+    assert float(price["optimistic"]) == pytest.approx(0.91) and float(price["realistic"]) == pytest.approx(0.93)   # 20 s later, +1c
+    r = agents.report(1)
+    real = r["agents"]["realistic"]
+    assert real["won"] == 1 and real["avg_price"] == pytest.approx(0.93) and real["slip"] == pytest.approx(0.02)
+    assert r["agents"]["pessimistic"]["missed"] == 1 and "0.90-0.95" in r["agents"]["optimistic"]["by"]["price"]
+    text = agents.report_text(r, {"realistic": {"bets": 10, "wins": 9, "pnl_per_dollar": -0.2, "missed": 1}})
+    assert "REALISTIC" in text and "needs 93% to break even" in text and "realistic 9/10 won" in text
+    assert "optimistic 1/1" in agents.summary_line(r)
+    assert agents.on_tick(s.model_copy(update={"shadow_agents": False}), slug=slug, minutes=5, secs_left=10, p_up=0.99,
+                          up_cost=0.5, down_cost=0.5, now=t0 + 290, model_version=None) == []
+
+
+def test_a_champion_trained_on_other_features_is_not_used():
+    old = {"version": "old", "params": {"features": list(ft.FEATURES[:-1])}}
+    assert not md.usable(old) and md.usable({"params": {"features": list(ft.FEATURES)}}) and not md.usable(None)

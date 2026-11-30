@@ -173,6 +173,7 @@ class Settings(BaseSettings):
     updown_daily_hour: int = 9  # the morning message, in bitcoin_bet_timezone
     autotrade_mode: Literal["off", "shadow"] = "shadow"  # shadow = record the trades it would place; no money moves
     autotrade_max_bet: float = 2.0  # no single (shadow) trade above this, USD
+    shadow_agents: bool = True  # three shadow agents (pessimistic / realistic / optimistic) trade every signal on paper
     autotrade_max_daily_loss: float = 5.0  # stop trading for the day once settled losses reach this, USD
     telegram_bot_token: str = ""  # from @BotFather; empty = no Telegram
     telegram_chat_id: str = ""

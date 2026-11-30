@@ -19,7 +19,9 @@ import numpy as np
 from app.bitcoin.candles import Series
 
 FEATURES = ("z", "frac", "log_secs_left", "r1", "r5", "r15", "vol_ratio", "market_logit", "is5m",
-            "tod_sin", "tod_cos", "claude_lean", "claude_sentiment")
+            "tod_sin", "tod_cos", "claude_lean", "claude_sentiment", "z_twap")
+NEWS_FEATURES = ("claude_lean", "claude_sentiment")  # the slow, news-driven inputs (Claude's daily view)
+TWAP_S = 60  # the settlement reading is a 60-second average of Chainlink BTC/USD (the TWAP-60 stream)
 DEFAULT_SIGMA = 0.0008  # ~0.08% per minute: BTC's typical 1-minute volatility, used until enough candles exist
 _N = NormalDist()
 
@@ -60,6 +62,19 @@ def regime_from_rows(rows: list[dict]) -> Regime:
     return Regime([r["created_at"].timestamp() for r in rows], lean, [int(r["sentiment_score"]) / 100 for r in rows])
 
 
+def twap_seconds_left(secs_left: float, twap_s: int = TWAP_S) -> float:
+    """Variance still ahead of a TWAP settlement, in 'seconds of random walk'.
+
+    The final reading averages the last `twap_s` seconds, so its uncertainty is smaller than the spot price's at the
+    same moment. For a random walk with per-second variance s^2, the average over [T - w, T] seen from t = T - L has
+        L >= w:  variance s^2 (L - 2w/3)       (the part before the average starts, plus a third of the averaging span)
+        L <  w:  variance s^2 L^3 / (3 w^2)    (part of the average is already fixed)
+    Both give s^2 w/3 at L = w, so the curve is continuous. With 2 minutes left in a 5-minute window this is 80 s, not
+    120 s: a given gap to the price to beat is worth more than the plain z says."""
+    L = max(secs_left, 1.0)
+    return L - 2 * twap_s / 3 if L >= twap_s else L ** 3 / (3 * twap_s ** 2)
+
+
 def build(*, at: float, start: float, end: float, minutes: int, price: float, price_to_beat: float, p_market: float,
           candles: Series, regime: Regime) -> tuple[np.ndarray, float]:
     """(feature vector in FEATURES order, the analytic random-walk probability of Up)."""
@@ -67,6 +82,8 @@ def build(*, at: float, start: float, end: float, minutes: int, price: float, pr
     secs_left = max(end - at, 1.0)
     z = math.log(price / price_to_beat) / (sig * math.sqrt(secs_left / 60))
     z = min(max(z, -8.0), 8.0)
+    z_twap = math.log(price / price_to_beat) / (sig * math.sqrt(twap_seconds_left(secs_left) / 60))
+    z_twap = min(max(z_twap, -8.0), 8.0)
 
     def ret(minutes_back: int) -> float:
         past = candles.close_at(at - 60 * (minutes_back - 1))  # last closed candle `minutes_back` minutes ago
@@ -77,5 +94,5 @@ def build(*, at: float, start: float, end: float, minutes: int, price: float, pr
     lean, sentiment = regime.at(at)
     x = np.array([z, (at - start) / (end - start), math.log(secs_left), ret(1), ret(5), ret(15), math.log(sig / day),
                   logit(p_market), 1.0 if minutes == 5 else 0.0, math.sin(2 * math.pi * hour / 24), math.cos(2 * math.pi * hour / 24),
-                  lean, sentiment], dtype=float)
+                  lean, sentiment, z_twap], dtype=float)
     return x, _N.cdf(z)

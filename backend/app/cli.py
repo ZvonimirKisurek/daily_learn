@@ -71,6 +71,14 @@ def _updown(args) -> int:
             r = verify.audit(http, days=args.days)
         print(verify.audit_text(r))
         return 1 if r["disagreements"] else 0
+    if args.cmd == "updown-agents":
+        from app.updown import agents
+        ch = model.champion()
+        r = agents.report(args.days)
+        print(agents.report_text(r, ch["metrics"].get("profiles") if ch else None))
+        if args.json:
+            print(json.dumps(r, indent=2, default=str))
+        return 0
     if args.cmd == "updown-daily":
         with pm.client(s) as http:
             print(daily.text(s, daily.refresh(s, http)))
@@ -164,6 +172,9 @@ def main() -> int:
     sub.add_parser("updown-train", help="train the 5m/15m model now and print its validation report")
     au = sub.add_parser("updown-audit", help="re-check every settled shadow trade against Polymarket's official result + Coinbase")
     au.add_argument("--days", type=float, default=7, help="how far back (default 7 days)")
+    ag = sub.add_parser("updown-agents", help="the three shadow agents (pessimistic / realistic / optimistic) side by side")
+    ag.add_argument("--days", type=float, default=7, help="how far back (default 7 days)")
+    ag.add_argument("--json", action="store_true", help="also print every bucket as JSON")
     sub.add_parser("updown-daily", help="print today's daily plan (the morning message) without sending it")
     tg = sub.add_parser("telegram-test", help="send a test message to your Telegram chat")
     tg.add_argument("--text", default="Test from MLE-Sprint: the assistant can reach you.")
