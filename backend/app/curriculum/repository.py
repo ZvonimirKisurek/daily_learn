@@ -73,6 +73,13 @@ def get_briefing(day: date, track: str = "ai") -> dict | None:
         return conn.execute("select * from daily_briefings where day=%s and track=%s", (day, track)).fetchone()
 
 
+def unfinished_lessons(day: date, track: str = "ai") -> int:
+    """Lessons on the path made up to `day` and not finished yet: the backlog the circuit breaker watches."""
+    with get_pool().connection() as conn:
+        return conn.execute("select count(*) as n from daily_briefings where track=%s and day <= %s and completed_at is null",
+                            (track, day)).fetchone()["n"]
+
+
 def save_briefing(day: date, theme_id: str | None, payload: dict, tasks: list[dict], replace: bool = False, level: int | None = None,
                   track: str = "ai") -> str:
     """One transaction: the briefing row and its three task rows appear together or not at all."""

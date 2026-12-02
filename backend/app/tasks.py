@@ -33,17 +33,36 @@ def generate_weekly_theme_task(self) -> dict:
 
 @app.task(bind=True, name="app.tasks.generate_daily_briefing", autoretry_for=_TRANSIENT, retry_backoff=True, retry_backoff_max=900, max_retries=4)
 def generate_daily_briefing_task(self, track: str = "ai") -> dict:
-    from app.curriculum.generators import NotEnoughData, RestDay, generate_daily_briefing
+    """Runs at 06:30/06:40 and again at 07:30 and 10:30 (a no-op once the lesson exists), so one failed call never costs
+    the day's lesson. Every attempt is logged; a failure or a backlog pause is sent to the owner on Telegram, once a day."""
+    from app.config import get_settings
+    from app.curriculum import ops
+    from app.curriculum.generators import BacklogPaused, NotEnoughData, RestDay, generate_daily_briefing, local_now
 
+    s = get_settings()
+    day = local_now(s).date()
     try:
         r = generate_daily_briefing(track=track)
     except RestDay as exc:
         return {"track": track, "skipped": str(exc)}
+    except BacklogPaused as exc:
+        ops.event("backlog_pause", "skipped", track=track, day=day, detail={"reason": str(exc)})
+        ops.alert(s, f"No new {track} lesson today: {exc}. Finish the oldest ones first; new lessons resume on their own.",
+                  once_key=f"backlog:{track}:{day}")
+        return {"track": track, "skipped": str(exc)}
     except NotEnoughData as exc:
         if track == "ai":
+            ops.event("generate", "fail", track=track, day=day, detail={"error": str(exc)[:500]})
             raise
         log.warning("no %s lesson today: %s", track, exc)  # a new track has no articles until its sources were ingested
         return {"track": track, "skipped": str(exc)}
+    except Exception as exc:
+        ops.event("generate", "fail", track=track, day=day, detail={"error": repr(exc)[:500], "retry": self.request.retries})
+        ops.alert(s, f"Today's {track} lesson could not be made ({exc.__class__.__name__}: {str(exc)[:200]}). "
+                     "It is retried at 07:30 and 10:30; your unfinished lessons are still there.", once_key=f"genfail:{track}:{day}")
+        raise
+    if not r["cached"]:
+        ops.event("generate", "ok", track=track, day=day, briefing_id=r["id"], detail={"level": (r["payload"].get("lesson") or {}).get("level")})
     return {"day": r["day"], "track": track, "cached": r["cached"]}
 
 

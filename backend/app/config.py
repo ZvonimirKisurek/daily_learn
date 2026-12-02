@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     fictional_scenarios: bool = False
     # The learner writes the lesson's memo (150-250 words) instead of reading an AI-written market essay.
     learner_memo: bool = True
+    # No new lesson while this many lessons of a track are unfinished (0 = no cap). Generation resumes on its own.
+    lesson_backlog_cap: int = 7
     claude_code_effort: str = ""  # empty = default; "low" answers faster and uses less of your plan
     claude_code_timeout_seconds: float = 600.0
     llm_model: str = "gpt-4o"  # must support Structured Outputs (gpt-4o-2024-08-06 or later). Check your account's model list

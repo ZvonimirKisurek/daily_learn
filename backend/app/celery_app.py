@@ -36,6 +36,13 @@ app.conf.update(
         # The management track's lesson, ten minutes later so the two never compete for the same LLM budget window.
         "daily-management-lesson": {"task": "app.tasks.generate_daily_briefing", "schedule": crontab(minute=40, hour=6, day_of_week="mon-fri"),
                                     "kwargs": {"track": "management"}},
+        # Catch-up runs: a no-op when the lesson exists, a second and third chance when the morning call failed.
+        "daily-briefing-retry-1": {"task": "app.tasks.generate_daily_briefing", "schedule": crontab(minute=30, hour=7, day_of_week="mon-fri")},
+        "daily-management-retry-1": {"task": "app.tasks.generate_daily_briefing", "schedule": crontab(minute=40, hour=7, day_of_week="mon-fri"),
+                                     "kwargs": {"track": "management"}},
+        "daily-briefing-retry-2": {"task": "app.tasks.generate_daily_briefing", "schedule": crontab(minute=30, hour=10, day_of_week="mon-fri")},
+        "daily-management-retry-2": {"task": "app.tasks.generate_daily_briefing", "schedule": crontab(minute=40, hour=10, day_of_week="mon-fri"),
+                                     "kwargs": {"track": "management"}},
         # Phase 11: BTC price + news + AI forecast at 09:00 in `timezone` above (the TIMEZONE env var, default UTC).
         # The 06:00 general ingestion has finished by then; the Bitcoin task fetches its own feeds anyway.
         # The price at every full hour, so yesterday's bet advice can be scored against the price at settlement.

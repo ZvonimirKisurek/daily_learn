@@ -37,6 +37,11 @@ class RestDay(RuntimeError):
     """A weekend: no lesson is generated (settings.weekend_lessons switches that off)."""
 
 
+class BacklogPaused(RuntimeError):
+    """Too many unfinished lessons: no new one today. A pile of unfinished lessons is debt, not progress; generation
+    resumes by itself as soon as the backlog is below LESSON_BACKLOG_CAP again."""
+
+
 def local_now(settings: Settings) -> datetime:
     return datetime.now(ZoneInfo(settings.timezone))
 
@@ -167,6 +172,8 @@ def generate_daily_briefing(
         return {"id": str(existing["id"]), "day": day.isoformat(), "payload": existing["payload"], "cached": True}
     if levels.is_rest_day(day, settings.weekend_lessons) and not force and not dry_run:
         raise RestDay(f"{day:%A %Y-%m-%d} is a rest day: no lesson on weekends (use --force to make one anyway)")
+    if not force and not dry_run and settings.lesson_backlog_cap and (n := repo.unfinished_lessons(day, track)) >= settings.lesson_backlog_cap:
+        raise BacklogPaused(f"{n} unfinished {track} lessons (the cap is {settings.lesson_backlog_cap}): no new lesson until you catch up")
 
     week_start = monday_of(day)
     theme_row = repo.get_weekly_theme(week_start) if track == "ai" else None
