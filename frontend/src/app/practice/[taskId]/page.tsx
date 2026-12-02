@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowLeft, FlaskConical } from "lucide-react";
+import { AdviceNotice } from "@/components/advice-notice";
 import { ApiProblem } from "@/components/api-problem";
 import { Reveal } from "@/components/motion";
 import { AcceptancePanel, ReferenceSolution } from "@/components/practice/acceptance-panel";
@@ -39,6 +40,7 @@ async function Content({ params }: { params: Promise<{ taskId: string }> }) {
           <div className="mt-4 flex flex-wrap gap-2"><Badge variant="outline">{spec.estimated_minutes} min</Badge><Badge variant="outline">{detail.acceptance_tests ? "graded by tests + AI review" : "graded by AI review"}</Badge>{detail.lesson && <Badge variant="violet">Level {detail.lesson.level} · {detail.lesson.title}</Badge>}{detail.task.completed && <Badge variant="primary">passed</Badge>}</div>
         </header>
       </Reveal>
+      {detail.track === "management" && <div className="mb-6 max-w-3xl"><AdviceNotice submit /></div>}
       {detail.locked && !detail.task.completed && (
         <p role="status" className="mb-6 rounded-xl border border-warn/30 bg-warn/5 px-4 py-3 text-sm text-warn">
           Locked: {detail.locked} You can read the exercise now; submitting unlocks after the quiz.

@@ -3,7 +3,7 @@ import "server-only";
 import { withTrack, type Track } from "./tracks";
 import type {
   NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
-  GradeResult, Mastery, MathAnswer, MathDrill, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, Skill, SubmissionResult,
+  GradeResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, Skill, SubmissionResult,
   TaskDetail, Today,
 } from "./types";
 
@@ -64,6 +64,9 @@ export const submitTask = (id: string, submission: string, testOutput?: string) 
   request<SubmissionResult>(`/api/tasks/${id}/submit`, { method: "POST", body: JSON.stringify({ submission, test_output: testOutput || null }) }, 150_000);
 /** Learning path: level, XP, streak, knowledge score, exam status and every level's status. */
 export const getProgress = (track: Track = "ai") => request<Progress>(withTrack("/api/progress", track));
+/** Two grading passes (10-60 s each on the subscription): long timeout. */
+export const submitMemo = (id: string, memo: string) =>
+  request<MemoResult>(`/api/tasks/${id}/memo`, { method: "POST", body: JSON.stringify({ memo }) }, 240_000);
 export const submitQuiz = (id: string, answers: number[]) =>
   request<QuizResult>(`/api/tasks/${id}/quiz`, { method: "POST", body: JSON.stringify({ answers }) });
 /** A level exam may be written by the LLM on the spot (10-40 s): long timeout. */

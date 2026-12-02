@@ -22,6 +22,10 @@ class SubmissionRequired(Exception):
     """A hands-on task cannot be ticked off: it is completed only by a PASSING graded submission."""
 
 
+class MemoRequired(Exception):
+    """A memo task is completed only by submitting the learner's own memo, never by a tick."""
+
+
 class QuizRequired(Exception):
     """A reading with a quiz is completed only by PASSING the quiz, never by a tick."""
 
@@ -128,8 +132,11 @@ async def complete_task(conn: AsyncConnection, task_id: UUID, *, via_evaluation:
     * All of this runs in the request's transaction (Conn dependency): it commits together or not at all.
     """
     kind_row = await (await conn.execute(
-        """select t.kind, t.quiz is not null as has_quiz, t.completed_at is not null as done, b.level, b.id as briefing_id
+        """select t.kind, t.quiz is not null as has_quiz, t.completed_at is not null as done, b.level, b.id as briefing_id,
+                  coalesce((b.payload->'market_insight'->>'memo')::boolean, false) as memo
            from daily_tasks t join daily_briefings b on b.id = t.briefing_id where t.id=%s""", (task_id,))).fetchone()
+    if kind_row is not None and kind_row["kind"] == "insight" and kind_row["memo"] and not via_evaluation:
+        raise MemoRequired  # the learner's own memo completes it, never a tick
     if kind_row is not None and kind_row["kind"] == "hands_on" and not via_evaluation:
         raise SubmissionRequired  # hands-on work is completed by a passing graded submission, never by a tick
     if kind_row is not None and kind_row["kind"] == "reading" and kind_row["has_quiz"] and not via_quiz:
@@ -152,7 +159,7 @@ async def complete_task(conn: AsyncConnection, task_id: UUID, *, via_evaluation:
         return await _completion(conn, task_id, row["skill_slug"], float(row["points_awarded"] or 0), float(skill["level"]), done["d"], True)
 
     skill = await (await conn.execute("select level from skills where slug=%s for update", (task["skill_slug"],))).fetchone()
-    delta = compute_delta(task["kind"], task["difficulty"], float(skill["level"]))
+    delta = compute_delta("memo" if kind_row and kind_row["memo"] else task["kind"], task["difficulty"], float(skill["level"]))
     new_level = apply_delta(float(skill["level"]), delta)
     await conn.execute("update skills set level=%s, updated_at=now() where slug=%s", (new_level, task["skill_slug"]))
     await conn.execute("update daily_tasks set points_awarded=%s where id=%s", (delta, task_id))
@@ -275,6 +282,49 @@ async def begin_submission(conn: AsyncConnection, task_id: UUID, submission: str
 async def refund_attempt(conn: AsyncConnection, task_id: UUID) -> None:
     """An infrastructure failure (LLM down, budget reached) must not cost the learner an attempt."""
     await conn.execute("update daily_tasks set attempt_count = greatest(attempt_count - 1, 0) where id = %s", (task_id,))
+
+
+async def begin_memo(conn: AsyncConnection, task_id: UUID, text: str) -> dict:
+    """Check that this memo can be accepted (order inside the lesson, code rules) and record it. Returns what grading needs."""
+    from app.curriculum import memo
+
+    row = await (await conn.execute(
+        """select t.kind, t.completed_at, t.briefing_id, b.level, b.payload->'market_insight' as brief
+           from daily_tasks t join daily_briefings b on b.id = t.briefing_id where t.id = %s for update of t""", (task_id,))).fetchone()
+    if row is None:
+        raise SubmissionRejected(404, "task not found")
+    if row["kind"] != "insight" or not (row["brief"] or {}).get("memo"):
+        raise SubmissionRejected(409, "this task has no memo to write")
+    if row["completed_at"] is not None:
+        raise SubmissionRejected(409, "you already handed in this memo")
+    if row["level"] is not None:
+        open_ = await (await conn.execute("select count(*) as n from daily_tasks where briefing_id=%s and kind <> 'insight' and completed_at is null",
+                                          (row["briefing_id"],))).fetchone()
+        if open_["n"]:
+            raise SubmissionRejected(409, "finish the reading quiz and the hands-on exercise first")
+    evidence = row["brief"].get("evidence") or []
+    problems = memo.check(text, len(evidence))
+    if problems:
+        raise SubmissionRejected(422, "Not accepted yet: " + "; ".join(problems) + ".")
+    ids = [e["article_uuid"] for e in evidence if e.get("article_uuid")]
+    summaries = {}
+    if ids:
+        for r in await (await conn.execute("select id::text as id, summary from articles where id::text = any(%s)", ([str(i) for i in ids],))).fetchall():
+            summaries[r["id"]] = r["summary"]
+    await conn.execute("update daily_tasks set attempt_count = attempt_count + 1, user_submission = %s, submitted_at = now() where id = %s",
+                       (text, task_id))
+    return {"brief": row["brief"], "evidence": [e | {"summary": summaries.get(str(e.get("article_uuid")))} for e in evidence]}
+
+
+async def finish_memo(conn: AsyncConnection, task_id: UUID, evaluation: dict | None) -> dict:
+    """Store the (advisory) grade and complete the task: a memo that passed the code rules always counts."""
+    if evaluation is not None:
+        await conn.execute("""update daily_tasks set evaluation_result = %s, evaluation_score = %s, evaluation_passed = %s,
+                                  ai_evaluation_feedback = %s, evaluated_at = now() where id = %s""",
+                           (Jsonb(evaluation), evaluation["score"], evaluation["passed"], evaluation["feedback_markdown"], task_id))
+    xp = lv.XP_INSIGHT + (evaluation["score"] if evaluation else 0)
+    completion = await complete_task(conn, task_id, via_evaluation=True, xp=xp)
+    return {"completion": completion, "evaluation": evaluation}
 
 
 async def finish_submission(conn: AsyncConnection, task_id: UUID, evaluation: dict, max_attempts: int) -> dict:

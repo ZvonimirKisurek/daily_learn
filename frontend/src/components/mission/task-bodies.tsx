@@ -76,7 +76,7 @@ export function InsightBody({ m }: { m: InsightMeta }) {
   return (
     <div>
       <p className="mb-4 rounded-lg border border-warn/20 bg-warn/5 px-3.5 py-2.5 text-sm text-warn/90"><span className="eyebrow mr-2 !text-warn/80">Thesis</span>{m.thesis}</p>
-      <Markdown compact>{m.body}</Markdown>
+      <Markdown compact>{m.body ?? ""}</Markdown>
       <H>Evidence</H>
       <Evidence items={m.evidence} />
     </div>

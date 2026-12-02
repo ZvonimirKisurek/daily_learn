@@ -146,6 +146,16 @@ LESSON_PEDAGOGY = """\
 # course. A model asked to "cite Harvard" will invent a syllabus, so the references are NOT its choice: every level in
 # levels.yaml carries a vetted `canon`, the prompt shows it as <university_canon>, and these rules allow nothing else.
 LECTURE_HALL = "From the lecture hall"
+# Since the refactor the learner WRITES the third part (app/curriculum/memo.py); the plan then produces a memo brief.
+MEMO_PLAN_NOTE = """<memo_brief_rule>
+The third part is no longer an essay you write: the LEARNER writes a 150-250 word decision memo. So `market_insight`
+is the memo brief:
+- `headline`: the decision question they must answer, ending with '?', concrete and tied to today's topic and their
+  level (e.g. 'Should a 10-person startup fine-tune its own model or call an API for support tickets?').
+- `thesis`: NEUTRAL context in 2-3 sentences: what the evidence articles show. Do NOT answer the question or hint at
+  the expected answer.
+- `evidence_article_ids`: 2-4 articles with concrete facts (numbers, results, decisions) they can cite.
+</memo_brief_rule>"""
 UNIVERSITY_PLAN_RULES = f"""\
 - The LAST section MUST be titled '{LECTURE_HALL}' (target_words 80-120). Its key_points: which 1-2 entries of
   <university_canon> go deeper on TODAY's topic and what exactly the learner would find there, plus one seminar

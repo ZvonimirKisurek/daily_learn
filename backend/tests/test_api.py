@@ -547,7 +547,7 @@ async def test_feed_for_you_ranks_against_the_current_level(client, db):
     seed_articles(8)
     with_skill_embeddings(db)
     r = (await client.get("/api/feed", params={"sort": "for_you"})).json()
-    assert r["for_level"] == {"index": 1, "title": "What is AI?", "tier_name": "Beginner", "skill": "ai-foundations"}
+    assert r["for_level"] == {"index": 1, "title": "What is AI?", "tier_name": "Foundational I", "skill": "ai-foundations"}
     rel = [i["relevance"] for i in r["items"]]
     assert rel == sorted(rel, reverse=True) and len(rel) == 8
 

@@ -55,7 +55,7 @@ export function LevelCard({ progress: p }: { progress: Progress }) {
 
         <div className="mt-5 flex flex-wrap items-center gap-3">
           {p.graduated ? (
-            <Badge variant="primary">You completed the whole path. Expert level reached.</Badge>
+            <Badge variant="primary">You completed the whole path. Next: prove it with a project someone else reviews.</Badge>
           ) : p.exam.unlocked && attemptsLeft <= 0 ? (
             <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><Lock className="size-3.5" /> No exam attempts left today. Review today&apos;s lesson; the exam reopens tomorrow.</p>
           ) : p.exam.unlocked ? (

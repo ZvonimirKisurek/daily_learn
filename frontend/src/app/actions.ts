@@ -3,11 +3,11 @@
 import { refresh } from "next/cache";
 import {
   adviseBitcoinBet, answerMath, ApiError, checkBitcoinBet, checkReview, completeTask, getReviewReference, getTask, gradeReview, pulseBitcoin,
-  putRetro, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitQuiz, submitTask, suspendReview,
+  putRetro, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, MathAnswer, QuizResult, RecallCheck, Retro,
+  BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -34,6 +34,19 @@ export async function completeTaskAction(taskId: string): Promise<ActionResult<C
 }
 
 const validAnswers = (a: unknown): a is number[] => Array.isArray(a) && a.length <= 40 && a.every((x) => Number.isInteger(x) && x >= 0 && x < 10);
+
+/** The lesson's memo: code checks the rules, then it counts; the AI feedback is advisory. */
+export async function submitMemoAction(taskId: string, memo: string): Promise<ActionResult<MemoResult>> {
+  if (!UUID.test(taskId)) return { ok: false, error: "Invalid task id" };
+  if (typeof memo !== "string" || memo.trim().length < 20 || memo.length > 4000) return { ok: false, error: "Write the memo first (150-250 words)." };
+  try {
+    const data = await submitMemo(taskId, memo);
+    refresh();
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
 
 /** Reading quiz: passing completes the chapter and unlocks the hands-on exercise. */
 export async function submitQuizAction(taskId: string, answers: number[]): Promise<ActionResult<QuizResult>> {

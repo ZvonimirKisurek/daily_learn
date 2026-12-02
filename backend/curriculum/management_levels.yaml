@@ -10,8 +10,8 @@ tiers:
   2: Manager
   3: Senior Manager
   4: Director
-  5: Vice President
-  6: C-Level
+  5: VP / GM
+  6: C-Level literacy   # what a chief executive deals with; reading about it is not the job itself
 levels:
   # ------------------------------------------------------------------ Tier 1: Team Lead
   - index: 1

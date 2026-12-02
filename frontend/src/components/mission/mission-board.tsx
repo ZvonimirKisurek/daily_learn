@@ -10,6 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { skillLabel } from "@/lib/skills";
 import type { Briefing, Task, TaskKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { MemoForm } from "./memo-form";
 import { GradedBadge, HandsOnSummary, InsightBody, ReadingSummary } from "./task-bodies";
 
 const META: Record<TaskKind, { label: string; icon: typeof BookOpenText; tone: string; glow: string }> = {
@@ -67,6 +68,7 @@ export function MissionBoard({ briefing, heading = "Today's Lesson", archived = 
       : t.kind === "hands_on" && !readingDone ? "Unlocks when you pass the reading quiz"
       : t.kind === "insight" && !(readingDone && handsOnDone) ? "Unlocks when the quiz and the exercise are passed" : null;
   const lesson = p.lesson;
+  const isMemo = !!p.market_insight.memo;  // the learner writes the third part (newer lessons) instead of reading an essay
 
   const title = (t: Task) => (t.kind === "reading" ? p.morning_reading.chapter_title : t.kind === "hands_on" ? p.hands_on_task.title : p.market_insight.headline);
   const minutes = (t: Task) => (t.kind === "reading" ? p.morning_reading.estimated_minutes : t.kind === "hands_on" ? p.hands_on_task.estimated_minutes : null);
@@ -109,16 +111,16 @@ export function MissionBoard({ briefing, heading = "Today's Lesson", archived = 
               whileHover={{ y: -2 }} className={cn("glass glass-hover relative overflow-hidden rounded-2xl", t.completed && "opacity-75")}>
               <div aria-hidden className={cn("pointer-events-none absolute -left-16 -top-16 size-48 rounded-full bg-gradient-to-br to-transparent blur-2xl", m.glow)} />
               <div className="relative flex items-start gap-4 p-5">
-                {t.kind === "hands_on" || quizGate ? (
+                {t.kind === "hands_on" || quizGate || (t.kind === "insight" && isMemo) ? (
                   <span className={cn("mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border", t.completed ? "border-primary bg-primary text-primary-foreground" : "border-input text-muted-foreground")}
-                    title={t.completed ? "Passed" : quizGate ? "Completed by passing the quiz" : "Completed by passing the graded submission"}>
+                    title={t.completed ? "Done" : quizGate ? "Completed by passing the quiz" : t.kind === "insight" ? "Completed by handing in your memo" : "Completed by passing the graded submission"}>
                     {t.completed ? <CircleCheck className="size-3.5" strokeWidth={3} /> : locked ? <Lock className="size-3" /> : quizGate ? <ListChecks className="size-3" /> : <Lock className="size-3" />}
                   </span>
                 ) : (
                   <Checkbox className="mt-0.5" checked={t.completed} disabled={t.completed || !!locked} onCheckedChange={(v) => v === true && complete(t)} aria-label={`Mark "${title(t)}" complete`} />
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className={cn("eyebrow mb-1.5 flex items-center gap-1.5 !text-[11px]", m.tone)}><Icon className="size-3.5" /> {m.label}</div>
+                  <div className={cn("eyebrow mb-1.5 flex items-center gap-1.5 !text-[11px]", m.tone)}><Icon className="size-3.5" /> {t.kind === "insight" && isMemo ? "Step 3 · Your memo" : m.label}</div>
                   <p className={cn("text-lg font-semibold leading-snug tracking-tight", t.completed && "text-muted-foreground")}>{title(t)}</p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     <Badge variant="outline">{skillLabel(t.skill_slug)}</Badge>
@@ -149,7 +151,9 @@ export function MissionBoard({ briefing, heading = "Today's Lesson", archived = 
                     <div className="px-5 pb-5 pt-4">
                       {t.kind === "reading" && <ReadingSummary r={p.morning_reading} task={t} />}
                       {t.kind === "hands_on" && <HandsOnSummary h={p.hands_on_task} task={t} />}
-                      {t.kind === "insight" && <InsightBody m={p.market_insight} />}
+                      {t.kind === "insight" && (isMemo
+                        ? <MemoForm m={p.market_insight} task={t} locked={lockReason(t)} management={lesson?.track === "management"} />
+                        : <InsightBody m={p.market_insight} />)}
                     </div>
                   </motion.div>
                 )}

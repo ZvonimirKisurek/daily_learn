@@ -54,7 +54,13 @@ class Settings(BaseSettings):
     #                 Needs CLAUDE_CODE_OAUTH_TOKEN (made once with `claude setup-token`). Embeddings still use OpenAI.
     llm_provider: str = "openai"
     claude_code_bin: str = "claude"
-    claude_code_model: str = ""  # empty = your plan's default model; or an alias such as "sonnet", "opus", "haiku"
+    claude_code_model: str = ""  # empty = your plan's default model. Pin a FULL model id in .env so lessons stay reproducible
+    claude_code_solver_model: str = ""  # a DIFFERENT model for blind checks (agent B, quiz solvers); empty = an alias other than the writer
+    # Management exercises normally use your own team or company. True = every exercise is set in a fictional company
+    # instead (nothing about real people or confidential numbers is typed in and sent to the model).
+    fictional_scenarios: bool = False
+    # The learner writes the lesson's memo (150-250 words) instead of reading an AI-written market essay.
+    learner_memo: bool = True
     claude_code_effort: str = ""  # empty = default; "low" answers faster and uses less of your plan
     claude_code_timeout_seconds: float = 600.0
     llm_model: str = "gpt-4o"  # must support Structured Outputs (gpt-4o-2024-08-06 or later). Check your account's model list

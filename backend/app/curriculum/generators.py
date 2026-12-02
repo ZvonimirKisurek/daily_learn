@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import openai
 
 from app.config import Settings, get_settings
-from app.curriculum import canon, content_checks as cc, levels, prompts, repository, roadmap as roadmap_mod
+from app.curriculum import canon, content_checks as cc, levels, memo, prompts, repository, roadmap as roadmap_mod
 from app.curriculum.errors import LLMError
 from app.curriculum.llm import StructuredLLM, make_llm
 from app.curriculum.ranking import rank_articles
@@ -185,6 +185,11 @@ def generate_daily_briefing(
     sources = canon.for_skill(lesson["skill"], difficulty=2, exclude=repo.used_source_ids()) if track == "ai" else []
     user = prompts.build_daily_plan_prompt(day, lesson, skills, articles, repo.recent_work(day, track=track), settings.candidate_window_days,
                                            sources=sources, signals=repo.learner_signals(day))
+    if track == "management" and settings.fictional_scenarios:
+        user += ("\n\n<constraint>Set the exercise in a FICTIONAL company you describe in a few sentences (team, numbers, "
+                 "the decision). Do not ask about the learner's own company, team or colleagues.</constraint>")
+    if settings.learner_memo:
+        user += "\n\n" + prompts.MEMO_PLAN_NOTE
     if dry_run:  # prints stage 1 (the plan); stages 2-3 are written from the plan's output
         return {"system": systems["plan"], "user": user, "articles": len(articles)}
     ensure_level_embedding(lesson, embedder, repo, settings)
@@ -226,12 +231,13 @@ def generate_daily_briefing(
             purpose="Essay", temperature=settings.temp_chapter, max_tokens=settings.llm_max_tokens, clean=cc.strip_h1)
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        chapter_f, essay_f = pool.submit(write_chapter), pool.submit(write_essay)
+        chapter_f = pool.submit(write_chapter)
+        essay_f = None if settings.learner_memo else pool.submit(write_essay)  # the learner writes the memo instead
         # Executable tests only make sense for a CODE exercise (AI track, a .py file in the layout); written exercises
         # (answers in the submission box, the whole management track) stay graded by the rubric alone.
         is_code = track == "ai" and any(p.strip().endswith(".py") for p in hands_on.project_layout)
         tests_f = pool.submit(write_acceptance_tests, llm, settings, hands_on) if settings.acceptance_tests and is_code else None
-        chapter, essay = chapter_f.result(), essay_f.result()
+        chapter, essay = chapter_f.result(), (essay_f.result() if essay_f else None)
         tests = tests_f.result() if tests_f else None
 
     rng = random.Random(f"{day}-{track}-{lesson['level']}")
@@ -247,7 +253,8 @@ def generate_daily_briefing(
         "hands_on_task": hands_on.model_dump(),
         "market_insight": {
             "headline": insight.headline, "thesis": insight.thesis, "skill_slug": insight.skill_slug, "body": essay,
-            "word_count": cc.count_words(essay), "evidence": [_article_ref(a) for a in evidence],
+            "word_count": cc.count_words(essay) if essay else 0, "evidence": [_article_ref(a) for a in evidence],
+            "memo": essay is None,  # True: a brief for the learner's own memo (question + neutral context + evidence)
         },
     }
     # Review cards: every quiz question again, a day later, answered from memory WITHOUT the options (recall, not
@@ -261,12 +268,13 @@ def generate_daily_briefing(
         {"kind": "hands_on", "skill_slug": hands_on.skill_slug, "difficulty": hands_on.difficulty, "title": hands_on.title,
          "evaluation_rubric": hands_on.rubric.model_dump(),
          "acceptance_tests": tests[0] if tests else None, "reference_solution": tests[1] if tests else None},
-        {"kind": "insight", "skill_slug": insight.skill_slug, "difficulty": 1, "title": insight.headline},
+        {"kind": "insight", "skill_slug": insight.skill_slug, "difficulty": 1, "title": insight.headline,
+         "evaluation_rubric": memo.RUBRIC if essay is None else None},
     ]
     briefing_id = repo.save_briefing(day, str(theme_row["id"]) if theme_row else None, payload, tasks, replace=force,
                                      level=lesson["level"], track=track)
-    log.info("daily %s lesson saved for %s: level %d, %r (reading %d words, essay %d words)", track, day, lesson["level"], lesson["topic"],
-             payload["morning_reading"]["word_count"], payload["market_insight"]["word_count"])
+    log.info("daily %s lesson saved for %s: level %d, %r (reading %d words, %s)", track, day, lesson["level"], lesson["topic"],
+             payload["morning_reading"]["word_count"], "learner memo" if essay is None else f"essay {payload['market_insight']['word_count']} words")
     return {"id": briefing_id, "day": day.isoformat(), "payload": payload, "cached": False}
 
 

@@ -62,9 +62,10 @@ class InsightOut(BaseModel):
     headline: str
     thesis: str
     skill_slug: str
-    body: str = Field(description="the ~500-word analytical essay, markdown")
+    body: str | None = Field(default=None, description="the ~500-word essay (older lessons); null when the learner writes a memo")
     word_count: int
     evidence: list[ArticleRefOut]
+    memo: bool = Field(default=False, description="true: headline is the question, thesis the neutral context; the learner writes a memo")
 
 
 class LessonInfo(BaseModel):
@@ -294,6 +295,17 @@ class NotesOut(BaseModel):
 class SubmissionIn(BaseModel):
     submission: str = Field(min_length=20, max_length=20000, description="your code AND the terminal output of running it")
     test_output: str | None = Field(default=None, max_length=30000, description="the output of `python -m pytest -v <acceptance file>` (required when the task has acceptance tests)")
+
+
+class MemoIn(BaseModel):
+    memo: str = Field(min_length=20, max_length=4000, description="your 150-250 word memo, citing the lesson's articles as [1], [2]...")
+
+
+class MemoOut(BaseModel):
+    evaluation: dict | None = Field(description="advisory grade from two passes (null if feedback was unavailable)")
+    xp: int
+    briefing_completed: bool
+    words: int
 
 
 class SubmissionOut(BaseModel):

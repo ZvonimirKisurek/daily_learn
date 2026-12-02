@@ -156,7 +156,7 @@ def test_ladder_is_valid_and_streaks_and_topics_are_deterministic():
     from datetime import date, timedelta
     from app.curriculum import levels
     lad = levels.ladder()
-    assert lad.levels[0].title == "What is AI?" and lad.tier_name(lad.levels[-1].tier) == "Expert"
+    assert lad.levels[0].title == "What is AI?" and lad.tier_name(lad.levels[-1].tier) == "Production ML Engineer"
     assert {q.tier for q in levels.placement_bank().questions} == set(lad.tiers)
     assert levels.lesson_topic(lad.level(1), 1) == (lad.level(1).topics[1], False)
     assert levels.lesson_topic(lad.level(1), 4) == (lad.level(1).topics[0], True)      # all topics done: review until the exam is passed
@@ -179,7 +179,7 @@ def test_ladder_is_valid_and_streaks_and_topics_are_deterministic():
 def test_management_ladder_bank_and_prompts():
     from app.curriculum import levels, prompts_management as pm
     lad = levels.ladder("management")
-    assert lad.levels[0].title == "From maker to manager" and lad.tier_name(lad.levels[-1].tier) == "C-Level"
+    assert lad.levels[0].title == "From maker to manager" and lad.tier_name(lad.levels[-1].tier) == "C-Level literacy"
     assert {lv.skill for lv in lad.levels} == {"mgmt-people", "mgmt-execution", "mgmt-strategy", "mgmt-finance", "mgmt-product-gtm",
                                                "mgmt-operations", "mgmt-communication", "mgmt-governance"}
     bank = levels.placement_bank("management")

@@ -41,9 +41,9 @@ async function Content({ searchParams }: { searchParams: SearchParams }) {
           <h1 className="text-3xl font-semibold tracking-tight"><span className="gradient-text">Learning Path</span></h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {track === "management"
-              ? `From first-time team lead to C-level in ${p.levels_total} levels. The tiers are job levels: each lesson teaches what that job expects you to know.`
-              : `From "What is AI?" to expert in ${p.levels_total} levels.`}{" "}
-            Each level: daily lessons (reading + quiz, exercise, essay), then an exam you must pass to move on.
+              ? `From first-time team lead to C-level literacy in ${p.levels_total} levels. The tiers are job levels: each lesson teaches what that job expects you to know about, not the job itself.`
+              : `From "What is AI?" to the ground a production ML engineer covers, in ${p.levels_total} levels.`}{" "}
+            Each level: daily lessons (reading + quiz, exercise, your own memo), then an exam you must pass to move on.
           </p>
         </div>
       </div>

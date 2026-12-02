@@ -14,13 +14,15 @@
 pass_percent: 80          # level exams and reading quizzes
 exam_questions: 10        # questions per level exam
 exam_attempts_per_day: 3  # level-exam submissions per day (each attempt is a fresh LLM-written exam)
+# Tier names say what ~4 weeks of 20-30 minute lessons per tier can honestly give: orientation and guided practice.
+# Finishing the path means you have covered the ground of a production ML engineer, not that you are an expert.
 tiers:
-  1: Beginner
-  2: Novice
-  3: Intermediate
-  4: Advanced
-  5: Proficient
-  6: Expert
+  1: Foundational I
+  2: Foundational II
+  3: Applied
+  4: Systems I
+  5: Systems II
+  6: Production ML Engineer
 levels:
   # ------------------------------------------------------------------ Tier 1: Beginner (no code needed, no maths)
   - index: 1

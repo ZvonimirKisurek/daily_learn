@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import logging
+
 import openai
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -13,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.api import queries
 from app.api.deps import Cfg, Conn, Pool, QueueUnavailable, get_enqueue, get_llm, require_token
-from app.api.schemas import (AnswersIn, NextOut, BitcoinPulseOut, BetAdviceOut, BetCheckIn, BetCheckOut, BetIn, BetOverviewOut, BitcoinLatestOut, CompletionOut, ExamOut, ExamResultOut, ExamStartIn, NotesIn, NotesOut, FeedPage,
+from app.api.schemas import (AnswersIn, MemoIn, MemoOut, NextOut, BitcoinPulseOut, BetAdviceOut, BetCheckIn, BetCheckOut, BetIn, BetOverviewOut, BitcoinLatestOut, CompletionOut, ExamOut, ExamResultOut, ExamStartIn, NotesIn, NotesOut, FeedPage,
                              ProgressOut, QueueOut, QuizOut, SkillOut, SubmissionIn, SubmissionOut, TaskDetailOut, TodayOut)
 from app.bitcoin import advisor, live
 from app.curriculum import levels
@@ -25,6 +27,7 @@ from app.curriculum.generators import generate_level_exam
 from app.ingestion.models import Category
 
 # Auth applies to the whole router; /health lives outside it.
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
 # Which learning track a request is about: the AI/ML path (default) or the management path.
 Track = Annotated[Literal["ai", "management"], Query(description="learning track")]
@@ -92,6 +95,8 @@ async def complete_task(task_id: UUID, conn: Conn, cfg: Cfg):
         raise HTTPException(status.HTTP_409_CONFLICT, "hands-on tasks are completed by submitting your work for evaluation") from None
     except queries.QuizRequired:
         raise HTTPException(status.HTTP_409_CONFLICT, "this reading is completed by passing its quiz") from None
+    except queries.MemoRequired:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this part is completed by handing in your memo") from None
     except queries.Locked as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.detail) from None
     if result is None:
@@ -164,6 +169,30 @@ async def submit_task(task_id: UUID, body: SubmissionIn, pool: Pool, cfg: Cfg, l
 async def _refund(pool, task_id: UUID) -> None:
     async with pool.connection() as conn:
         await queries.refund_attempt(conn, task_id)
+
+
+@router.post("/tasks/{task_id}/memo", response_model=MemoOut)
+async def submit_memo(task_id: UUID, body: MemoIn, pool: Pool, cfg: Cfg, llm: Annotated[object, Depends(get_llm)]):
+    """Hand in the lesson's memo. Code checks the rules (150-250 words, valid citations) and the memo then counts;
+    two independent AI passes give ADVISORY feedback (provisional when they disagree). If grading fails, it still counts."""
+    from app.curriculum import memo
+
+    try:
+        async with pool.connection() as conn:
+            await _enforce_gate(conn, cfg, task_id)
+            begun = await queries.begin_memo(conn, task_id, body.memo)
+    except queries.SubmissionRejected as exc:
+        raise HTTPException(exc.status, exc.detail) from None
+    try:
+        evaluation = await run_in_threadpool(memo.grade, llm, cfg, brief=begun["brief"], evidence=begun["evidence"], memo=body.memo)
+    except (LLMError, openai.OpenAIError):
+        log.warning("memo feedback unavailable for %s", task_id, exc_info=True)
+        evaluation = None
+    async with pool.connection() as conn:
+        out = await queries.finish_memo(conn, task_id, evaluation)
+    c = out["completion"] or {}
+    return {"evaluation": evaluation, "xp": c.get("xp", 0) if not c.get("already_completed") else 0,
+            "briefing_completed": bool(c.get("briefing_completed")), "words": memo.words(body.memo)}
 
 
 @router.post("/tasks/{task_id}/quiz", response_model=QuizOut)

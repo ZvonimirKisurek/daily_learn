@@ -36,8 +36,17 @@ export interface ReadingMeta {
   primary_source?: PrimarySource | null;
 }
 export interface InsightMeta {
-  headline: string; thesis: string; skill_slug: string; body: string; word_count: number; evidence: ArticleRef[];
+  headline: string; thesis: string; skill_slug: string; body: string | null; word_count: number; evidence: ArticleRef[];
+  /** true: the learner writes a 150-250 word memo; headline is the question and thesis the neutral context. */
+  memo?: boolean;
 }
+
+/** Advisory grade of a memo: two independent passes, combined by code (provisional when they disagree). */
+export interface MemoEvaluation {
+  score: number; passed: boolean; provisional: boolean; autofail: string[]; pass_scores: number[];
+  summary: string; strengths: string[]; problems: string[]; how_to_improve: string[]; feedback_markdown: string;
+}
+export interface MemoResult { evaluation: MemoEvaluation | null; xp: number; briefing_completed: boolean; words: number }
 
 /** Which learning-path level/topic a lesson taught. Null on briefings made before the learning path (not gated). */
 export interface LessonInfo {
