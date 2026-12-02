@@ -124,7 +124,7 @@ def test_backtest_counts_one_bet_per_window_and_side():
 @pytest.fixture
 def ud_db(db):
     with psycopg.connect(db, autocommit=True) as conn:
-        conn.execute("truncate updown_windows, updown_models, btc_candles_1m, bankroll, bets_placed, assistant_state, auto_trades, bot_users, bitcoin_bets, bitcoin_predictions cascade")
+        conn.execute("truncate updown_windows, updown_models, btc_candles_1m, bankroll, bets_placed, assistant_state, auto_trades, bot_users, guest_fees, bitcoin_bets, bitcoin_predictions cascade")
     return db
 
 
@@ -167,6 +167,17 @@ def test_training_reports_honestly_and_promotes_a_champion(ud_db):
     assert r["model"]["log_loss"] >= r["baselines"]["market"]["log_loss"] - 0.05
     ch = md.champion()
     assert ch["version"] == r["version"] and "Trained on" in md.describe(ch["metrics"])
+    assert set(r["profiles"]) == {"pessimistic", "realistic", "optimistic"} and r["baselines"]["analytic_twap"]["n"] == r["model"]["n"]
+    assert all("missed" in b and "avg_price" in b for b in r["profiles"].values())
+    assert r["news"]["log_loss_without"] is not None                       # the news on/off comparison ran
+    # history has trade prices, not real asks: it trains the model but never judges its bets or makes it "proven"
+    assert r["live"]["rows"] == 0 and r["backtest"]["bets"] == 0 and not r["proven"]
+    assert "None of them has real order-book prices" in md.describe(r)
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        conn.execute("""update updown_snapshots set source = 'live', up_ask = least(up_price + 0.01, 0.99), down_ask = least(1.01 - up_price, 0.99)
+                        where at > now() - interval '6 hours'""")
+    r2 = md.train(S, min_windows=40)
+    assert r2["live"]["rows"] > 0 and r2["live"]["market"]["log_loss"] is not None and "with real order-book prices" in md.describe(r2)
     again = md.train(S, min_windows=40)
     assert again["champion_log_loss_before"] is not None                    # judged against the current champion
 
@@ -216,7 +227,9 @@ def test_live_tick_signal_placed_bet_resolution_and_the_vault(ud_db, monkeypatch
     snaps = lp.tick(now)
     by_min = {x["minutes"]: x for x in snaps}
     assert set(by_min) == {5, 15} and by_min[15]["p_model"] == pytest.approx(0.9707, abs=1e-3) and by_min[15]["secs_left"] == 300
-    assert by_min[15]["price_to_beat"] == 59_900.0                                      # the previous window's official final price
+    assert by_min[15]["price_to_beat"] == 59_900.0
+    acts = {(e["agent"], e["action"]) for e in by_min[15]["agents"]}
+    assert acts == {("optimistic", "open"), ("realistic", "signal"), ("pessimistic", "signal")}          # instant vs delayed fills                                      # the previous window's official final price
     assert by_min[15]["btc_index"] == pytest.approx(60_000 + lp.windows[by_min[15]["slug"]]["basis"])   # Coinbase + basis
     sig = by_min[15]["signal"]
     assert sig and sig["side"] == "up" and sig["proven"] and sig["cost"] == pytest.approx(0.89 + 0.05 * 0.89 * 0.11, abs=1e-4)
@@ -231,6 +244,9 @@ def test_live_tick_signal_placed_bet_resolution_and_the_vault(ud_db, monkeypatch
         bet = conn.execute("select status, payout from bets_placed").fetchone()
     assert bet[0] == "won" and float(bet[1]) == pytest.approx(2 / sig["cost"], abs=0.01)
     assert "UP won. You won $" in sent[-1] and "Reply with your exact balance" in sent[-1]
+    with psycopg.connect(ud_db) as conn:   # every resolved window gets a cross-check row; the shadow message names the source
+        chk = conn.execute("select official, mismatch from updown_settlement_checks where slug = %s", (sig["slug"],)).fetchone()
+    assert chk == ("up", False) and any("UP (Polymarket official result)" in t for t in sent)
 
     # the vault rule: best was $10; reporting $14 sets aside half of the $4 above it
     reply = assistant.handle(S, "14")
@@ -484,3 +500,266 @@ def test_other_users_ask_get_approved_and_bet_from_their_own_bankroll(ud_db):
     assert "1 active, 1 waiting" not in assistant.handle(s, "/users") and "2 active, 1 waiting" in assistant.handle(s, "/users")
     assert "blocked" in assistant.handle(s, "/block 555", bot=bot) and "switched off" in to("555")[-1]
     assert assistant.gate(s, bot, "555", msg("/status")) is None and [c for c, _ in assistant.recipients(s)] == ["42"]
+
+
+def test_guest_fee_is_one_percent_of_profit():
+    from app import fees
+    assert fees.fee_for(S, 3.0, 0.9) == pytest.approx(0.0033) and fees.fee_for(S, 2.0, 0.5) == 0.02
+    assert fees.money(0.0033) == "$0.0033" and fees.money(5) == "$5.00"
+    ok = S.model_copy(update={"fee_wallet_address": "0x" + "ab" * 20, "fee_chain": "Polygon"})
+    assert fees.wallet_problem(ok) is None
+    assert "not set" in fees.wallet_problem(S)
+    assert "does not look like" in fees.wallet_problem(ok.model_copy(update={"fee_chain": "TRON"}))
+    assert "must be Polygon" in fees.wallet_problem(ok.model_copy(update={"fee_chain": "Ethereum"}))
+    assert fees.wallet_problem(ok.model_copy(update={"fee_chain": "tron", "fee_wallet_address": "T" + "A" * 33})) is None
+
+
+@pytest.mark.integration
+def test_guest_fees_tracked_off_then_billed_invoiced_paused_and_paid(ud_db):
+    from datetime import timedelta
+
+    from app import assistant, fees
+
+    base = {"telegram_bot_token": "x", "telegram_chat_id": "42", "fee_invoice_threshold": 0.01, "fee_grace_days": 7}
+    off = S.model_copy(update=base)
+    on = off.model_copy(update={"fees_enabled": True, "fee_pause_unpaid": True})
+    bot = assistant.Bot(on)
+    sent = []
+    bot.send = lambda chat, t: sent.append((str(chat), t))
+    to = lambda chat: [t for c, t in sent if c == chat]  # noqa: E731
+    assistant.set_user("555", "active", "Ana")
+
+    def bet(slug, stake=3.0, chat="555"):
+        with psycopg.connect(ud_db, autocommit=True) as conn:
+            conn.execute("insert into updown_windows (slug, minutes, start_at, end_at, up_token, down_token) values (%s, 5, now(), now(), 'u', 'd') on conflict do nothing", (slug,))
+            conn.execute("insert into bets_placed (market, side, stake, price, chat_id) values (%s, 'up', %s, 0.9, %s)", (slug, stake, chat))
+
+    # fees OFF: tracked for the owner only, never billed, guests see nothing
+    bet("w1")
+    bet("w1", 5.0, None)                                                                  # the owner's own bet pays no fee
+    assistant.on_resolved(off, "w1", "up", "BTC 5m", bot.notify)
+    assert "Fee" not in to("555")[0] and fees.owed("555") == 0
+    assert fees.balance("555")["preview"] == pytest.approx(0.0033) and fees.balance("42")["wins"] == 0
+    assert assistant.handle(off, "/fees", chat="555") == "No fees are charged right now."
+    assert "/fees" not in assistant.help_text(off, guest=True)
+    assert "OFF" in assistant.handle(off, "/fees") and "would have owed $0.0033" in assistant.handle(off, "/fees")
+    assert fees.maybe_invoice(off, bot, datetime.now(timezone.utc).timestamp()) == 0
+
+    # fees ON: a win accrues 1% of its profit, once
+    sent.clear()
+    bet("w2", 30.0)
+    assistant.on_resolved(on, "w2", "up", "BTC 5m", bot.notify)
+    assert "Fee (1% of the profit): $0.03" in to("555")[0] and fees.owed("555") == pytest.approx(0.0333)
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        bets = conn.execute("select id, side, stake, price, chat_id from bets_placed where market = 'w2'").fetchall()
+    assert fees.accrue(on, [dict(zip(("id", "side", "stake", "price", "chat_id"), b)) for b in bets], "up") == {}
+    assert "/pay" in assistant.help_text(on, guest=True) and "You owe $0.03" in assistant.handle(on, "/fees", chat="555")
+    assert "Only the owner" in assistant.handle(on, "/waive 555", chat="555")
+
+    # no wallet yet: no invoices, the owner hears why; with one, the guest gets an invoice
+    noon = datetime.now(timezone.utc).replace(hour=12).timestamp()
+    sent.clear()
+    assert fees.maybe_invoice(on, bot, noon) == 0 and "FEE_WALLET_ADDRESS is not set" in to("42")[0]
+    assert "has not set up payments" in assistant.handle(on, "/pay", chat="555")
+    wallet = "0x" + "ab" * 20
+    on = on.model_copy(update={"fee_wallet_address": wallet})
+    assistant.set_state("fee_invoice_day", None)
+    sent.clear()
+    assert fees.maybe_invoice(on, bot, noon) == 1
+    assert "Fee invoice: you owe $0.03" in to("555")[0] and wallet in to("555")[0] and "Sent 1 fee invoice" in to("42")[0]
+    assert fees.maybe_invoice(on, bot, noon) == 0                                         # once a day
+    assert wallet in assistant.handle(on, "/pay", chat="555")
+    assert "does not look like" in assistant.handle(on, "/paid hello", chat="555")
+    sent.clear()
+    tx = "0x" + "c" * 64
+    assert "asked the owner" in assistant.handle(on, f"/paid {tx}", chat="555", bot=bot)
+    assert f"polygonscan.com/tx/{tx}" in to("42")[0] and "/paid 555 0.03" in to("42")[0]
+
+    # overdue after the grace days: signals pause (only with the switch on)
+    assert [c for c, _ in assistant.recipients(on)] == ["42", "555"]
+    inv = assistant.get_state("fee_invoice:555")
+    assistant.set_state("fee_invoice:555", inv | {"at": (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()})
+    assert [c for c, _ in assistant.recipients(on)] == ["42"]
+    assert [c for c, _ in assistant.recipients(on.model_copy(update={"fee_pause_unpaid": False}))] == ["42", "555"]
+    assert "PAUSED" in assistant.handle(on, "/fees", chat="555") and "OVERDUE" in assistant.handle(on, "/fees")
+
+    # the owner confirms: paid up, invoice closed, signals back
+    sent.clear()
+    assert "now owe $0.00" in assistant.handle(on, "/paid 555", bot=bot)
+    assert "confirmed your payment" in to("555")[0] and fees.owed("555") == pytest.approx(0)
+    assert assistant.get_state("fee_invoice:555") is None and [c for c, _ in assistant.recipients(on)] == ["42", "555"]
+    assert fees.history("555")[0]["tx_ref"] == tx
+    bet("w3", 9.0)
+    assistant.on_resolved(on, "w3", "up", "BTC 5m", bot.notify)
+    assert "now owe $0.00" in assistant.handle(on, "/waive 555", bot=bot) and "waived" in to("555")[-1]
+    assert "owes nothing" in assistant.handle(on, "/waive 555")
+
+
+def test_settlement_check_follows_polymarkets_rule_and_flags_disagreements():
+    from app.updown import verify
+
+    ok = verify.check("up", price_to_beat=90_000.0, final_price=90_100.0, feed_start=90_001.0, feed_end=90_099.0,
+                      coinbase_start=90_030.0, coinbase_end=90_150.0)
+    assert ok["mismatch"] is False and ok["note"] is None and ok["meta_outcome"] == ok["feed_outcome"] == ok["coinbase_outcome"] == "up"
+    assert verify.verdict(90_000.0, 90_000.0) == "up"                                    # a tie is Up
+    close = verify.check("down", price_to_beat=90_000.0, final_price=89_990.0, coinbase_start=90_020.0, coinbase_end=90_025.0)
+    assert close["mismatch"] and "coinbase says UP" in close["note"] and "close call" in close["note"]
+    assert verify.check("up", price_to_beat=None, final_price=None)["mismatch"] is False   # nothing to compare: no false alarm
+    line = verify.text("BTC 5m, 8:00-8:05 AM ET", close)
+    assert "DOWN (Polymarket official result)" in line and "$90,000.00 -> $89,990.00" in line and "CHECK:" in line
+
+
+def test_audit_recomputes_booked_shadow_results_from_the_official_outcome(ud_db, monkeypatch):
+    from app.updown import verify
+
+    t0 = (int(datetime.now(timezone.utc).timestamp()) // 300 - 4) * 300
+    slugs = [pm.updown_slug(5, t0 + i * 300) for i in range(3)]
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        for i, sl in enumerate(slugs):
+            conn.execute("""insert into updown_windows (slug, minutes, start_at, end_at, up_token, down_token)
+                            values (%s, 5, to_timestamp(%s), to_timestamp(%s), 'u', 'd')""", (sl, t0 + i * 300, t0 + i * 300 + 300))
+        # booked: won, won, won. Officially the last one went DOWN, so it was booked wrong.
+        for sl in slugs:
+            conn.execute("insert into auto_trades (mode, slug, side, stake, price, proven, status, pnl) values ('shadow', %s, 'up', 2, 0.9, false, 'won', 0.22)", (sl,))
+
+    def event(sl, outcome, ptb, final):
+        e = load("updown_15m_open.json")[0]
+        m = e["markets"][0]
+        start = int(sl.split("-")[3])
+        e["slug"], m["cryptoMarketConfig"], m["closed"] = sl, {"duration": "5m"}, True
+        m["eventStartTime"] = datetime.fromtimestamp(start, timezone.utc).isoformat()
+        m["endDate"] = datetime.fromtimestamp(start + 300, timezone.utc).isoformat()
+        m["outcomePrices"] = json.dumps(["1", "0"] if outcome == "up" else ["0", "1"])
+        e["eventMetadata"] = {"priceToBeat": ptb, "finalPrice": final}
+        return e
+
+    evs = [event(slugs[0], "up", 90_000, 90_200), event(slugs[1], "up", 90_200, 90_210), event(slugs[2], "down", 90_210, 90_100)]
+    monkeypatch.setattr(pm, "get_events", lambda http, s: [e for e in evs if e["slug"] in s])
+    times = np.arange(t0 - 120, t0 + 1200, 60, dtype=np.int64)
+    series = Series(times, np.full(len(times), 90_000.0) + (times - t0) * 0.1)   # Coinbase drifting up all the time
+    r = verify.audit(None, days=1, series=series)
+    assert r["settled"] == 3 and r["won"] == 2 and r["avg_price"] == pytest.approx(0.9)
+    assert r["pnl"] == pytest.approx(2 * 2 * (1 / 0.9 - 1) - 2, abs=0.01)
+    bad = {d["slug"]: d for d in r["disagreements"]}
+    assert bad[slugs[2]]["booked"] == "won" and bad[slugs[2]]["should_be"] == "lost" and "coinbase says UP" in bad[slugs[2]]["check"]["note"]
+    assert slugs[0] not in bad
+    out = verify.audit_text(r)
+    assert "Won 2 of 3" in out and "break-even win rate is 90.0%" in out and "official says lost" in out
+
+
+def test_twap_settlement_leaves_less_uncertainty_than_the_spot_price():
+    assert ft.twap_seconds_left(120) == pytest.approx(80)                     # 2 min left: 80 s of random walk, not 120
+    assert ft.twap_seconds_left(60) == pytest.approx(20) == ft.twap_seconds_left(60 - 1e-9)   # continuous at the average's start
+    assert ft.twap_seconds_left(30) == pytest.approx(30 ** 3 / (3 * 60 ** 2))  # half of the average already fixed
+    n = 200
+    s = Series(np.arange(n, dtype=np.int64) * 60, 60_000 * np.exp(np.cumsum(np.full(n, 1e-5))))
+    x, _ = ft.build(at=150 * 60, start=148 * 60, end=152 * 60, minutes=5, price=60_050.0, price_to_beat=60_000.0, p_market=0.7,
+                    candles=s, regime=ft.Regime([], [], []))
+    assert x[ft.FEATURES.index("z_twap")] > x[ft.FEATURES.index("z")] > 0
+
+
+def test_agent_backtest_fills_late_at_the_later_price_or_misses():
+    from app.updown.agents import BY_NAME
+
+    d = {"y": np.array([1, 1, 1, 0]), "window": np.array([1.0, 1.0, 1.0, 2.0]), "at": np.array([0.0, 10.0, 30.0, 0.0]),
+         "up_cost": [0.80, 0.82, 0.86, 0.80], "down_cost": [0.2, 0.2, 0.2, 0.2], "secs_left": np.array([300, 290, 270, 300])}
+    p = np.array([0.97, 0.97, 0.97, 0.97])
+    opt = md.backtest(p, d, S, BY_NAME["optimistic"])
+    assert opt["bets"] == 2 and opt["avg_price"] == pytest.approx(0.80)          # instant, at the signal's price
+    real = md.backtest(p, d, S, BY_NAME["realistic"])                              # 20 s later: the row at 30 s, +1c
+    assert real["bets"] == 1 and real["missed"] == 1 and real["avg_price"] == pytest.approx(0.87)
+    assert real["pnl_per_dollar"] == pytest.approx(1 / 0.87 - 1, abs=1e-3)
+    pess = md.backtest(p, d, S, BY_NAME["pessimistic"])                            # 60 s later: no row left in either window
+    assert pess["bets"] == 0 and pess["missed"] == 2
+
+
+def test_three_shadow_agents_signal_fill_miss_settle_and_report(ud_db):
+    from app.updown import agents
+
+    t0 = (int(datetime.now(timezone.utc).timestamp()) // 300 - 2) * 300
+    slug = pm.updown_slug(5, t0)
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        conn.execute("""insert into updown_windows (slug, minutes, start_at, end_at, up_token, down_token)
+                        values (%s, 5, to_timestamp(%s), to_timestamp(%s), 'u', 'd')""", (slug, t0, t0 + 300))
+    s = S.model_copy(update={"autotrade_max_bet": 2.0})
+    seen: set = set()
+    tick = lambda at, p, up: agents.on_tick(s, slug=slug, minutes=5, secs_left=t0 + 300 - at, p_up=p, up_cost=up, down_cost=0.2,  # noqa: E731
+                                            now=at, model_version="m1", seen=seen)
+    ev = tick(t0 + 200, 0.95, 0.91)          # 95% sure, cost 0.91: optimistic and realistic, not pessimistic (needs 5 pts edge)
+    assert {(e["agent"], e["action"]) for e in ev} == {("optimistic", "open"), ("realistic", "signal")}
+    assert tick(t0 + 210, 0.95, 0.91) == []                                      # same window and side: nothing new, no fill yet
+    ev = tick(t0 + 225, 0.98, 0.92)          # now sure enough for pessimistic (fills 60 s later); realistic's 20 s have passed
+    assert ev == [{"agent": "pessimistic", "side": "up", "action": "signal", "price": None},
+                  {"agent": "realistic", "side": "up", "action": "open", "price": 0.93}]
+    out = agents.settle(slug, "up")                                              # pessimistic's 60 s never came: missed
+    assert {(o["agent"], o["won"]) for o in out} == {("optimistic", True), ("realistic", True)}
+    with psycopg.connect(ud_db) as conn:
+        st = dict(conn.execute("select agent, status from agent_trades").fetchall())
+        price = dict(conn.execute("select agent, price from agent_trades").fetchall())
+    assert st == {"optimistic": "won", "realistic": "won", "pessimistic": "missed"}
+    assert float(price["optimistic"]) == pytest.approx(0.91) and float(price["realistic"]) == pytest.approx(0.93)   # 20 s later, +1c
+    r = agents.report(1)
+    real = r["agents"]["realistic"]
+    assert real["won"] == 1 and real["avg_price"] == pytest.approx(0.93) and real["slip"] == pytest.approx(0.02)
+    assert r["agents"]["pessimistic"]["missed"] == 1 and "0.90-0.95" in r["agents"]["optimistic"]["by"]["price"]
+    text = agents.report_text(r, {"realistic": {"bets": 10, "wins": 9, "pnl_per_dollar": -0.2, "missed": 1}})
+    assert "REALISTIC" in text and "needs 93% to break even" in text and "realistic 9/10 won" in text
+    assert "optimistic 1/1" in agents.summary_line(r)
+    assert agents.on_tick(s.model_copy(update={"shadow_agents": False}), slug=slug, minutes=5, secs_left=10, p_up=0.99,
+                          up_cost=0.5, down_cost=0.5, now=t0 + 290, model_version=None) == []
+
+
+def test_a_champion_trained_on_other_features_is_not_used():
+    old = {"version": "old", "params": {"features": list(ft.FEATURES[:-1])}}
+    assert not md.usable(old) and md.usable({"params": {"features": list(ft.FEATURES)}}) and not md.usable(None)
+
+
+@pytest.mark.integration
+def test_a_dead_feed_and_a_late_official_number_still_give_predictions(ud_db, monkeypatch):
+    from app.bitcoin import candles as cdl
+    from app.updown import live
+
+    now = float(int(datetime.now(timezone.utc).timestamp()) // 900 * 900 + 120)   # 2 minutes into both windows
+    start = int(now) // 900 * 900
+    with psycopg.connect(ud_db, autocommit=True) as conn:
+        series = synthetic_history(conn, days=0.5)
+        params = md.to_params("logistic", np.zeros(len(ft.FEATURES)), np.ones(len(ft.FEATURES)), [(np.zeros((len(ft.FEATURES), 1)), np.array([0.0]))])
+        conn.execute("insert into updown_models (version, kind, params, metrics, is_champion) values ('t1', 'logistic', %s, %s, true)",
+                     (json.dumps(params), json.dumps({"proven": False})))
+        conn.execute("update updown_windows set basis = 12.5 where start_at < to_timestamp(%s)", (start,))      # the gap measured lately
+    official: dict[str, float] = {}
+
+    def event(sl):
+        e = load("updown_15m_open.json")[0]
+        m = e["markets"][0]
+        minutes, st = int(sl.split("-")[2][:-1]), int(sl.split("-")[3])
+        e["slug"], m["cryptoMarketConfig"], m["closed"] = sl, {"duration": f"{minutes}m"}, False
+        m["eventStartTime"] = datetime.fromtimestamp(st, timezone.utc).isoformat()
+        m["endDate"] = datetime.fromtimestamp(st + minutes * 60, timezone.utc).isoformat()
+        m["outcomePrices"] = json.dumps(["0.5", "0.5"])
+        m["clobTokenIds"] = json.dumps([f"up{minutes}", f"down{minutes}"])
+        if sl in official:
+            e["eventMetadata"] = {"priceToBeat": 1.0, "finalPrice": official[sl]}
+        return e
+
+    monkeypatch.setattr(pm, "get_events", lambda http, slugs: [event(sl) for sl in slugs])
+    monkeypatch.setattr(pm, "get_book", lambda http, token: (0.49, 0.51))
+    monkeypatch.setattr(cdl, "spot", lambda http: 60_000.0)
+    monkeypatch.setattr(cdl, "sync", lambda http, a, b: 0)
+    lp = live.Live(S, http=None, feed=None)                                  # no Chainlink feed at all
+    snaps = {x["minutes"]: x for x in lp.tick(now)}
+    c0 = live.coinbase_at(series, start)
+    for m in (5, 15):                                                         # official number not out yet: Coinbase + recent gap
+        assert snaps[m]["k_source"] == "coinbase+basis" and snaps[m]["price_to_beat"] == pytest.approx(c0 + 12.5, abs=0.01)
+        assert snaps[m]["p_model"] is not None and snaps[m]["btc"] == pytest.approx(60_012.5)
+    official[pm.updown_slug(15, start - 900)] = 61_000.0                      # now Polymarket publishes the previous final price
+    snaps = {x["minutes"]: x for x in lp.tick(now + 20)}
+    assert snaps[15]["k_source"] == "official" and snaps[15]["price_to_beat"] == 61_000.0
+    assert snaps[5]["k_source"] == "coinbase+basis"                          # its own previous window is still unpublished
+    with psycopg.connect(ud_db) as conn:
+        assert conn.execute("select count(*) from updown_snapshots where source = 'live' and p_model is not null").fetchone()[0] == 4
+    with psycopg.connect(ud_db, autocommit=True) as conn:                     # no stored gaps: measured from finished windows
+        conn.execute("update updown_windows set basis = null where outcome is not null")
+    fresh = live.Live(S, http=None, feed=None)
+    fresh.series = series
+    assert fresh.recent_basis(now) == pytest.approx(0.0, abs=0.01)           # synthetic price to beat = Coinbase at the start

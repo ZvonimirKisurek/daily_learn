@@ -67,9 +67,10 @@ def summary(days: int = 7) -> dict:
         r = conn.execute(
             """select count(*) filter (where status <> 'open') as settled, count(*) filter (where status = 'won') as won,
                       count(*) filter (where status = 'open') as open, coalesce(sum(pnl), 0) as pnl, coalesce(sum(stake) filter (where status <> 'open'), 0) as staked,
-                      count(*) filter (where proven and status <> 'open') as proven_settled, coalesce(sum(pnl) filter (where proven), 0) as proven_pnl
+                      count(*) filter (where proven and status <> 'open') as proven_settled, coalesce(sum(pnl) filter (where proven), 0) as proven_pnl,
+                      coalesce(sum(price * stake) filter (where status <> 'open') / nullif(sum(stake) filter (where status <> 'open'), 0), 0) as avg_price
                from auto_trades where mode = 'shadow' and created_at > now() - make_interval(days => %s)""", (days,)).fetchone()
-    return {k: (float(v) if k in ("pnl", "staked", "proven_pnl") else int(v)) for k, v in r.items()} | {"days": days}
+    return {k: (float(v) if k in ("pnl", "staked", "proven_pnl", "avg_price") else int(v)) for k, v in r.items()} | {"days": days}
 
 
 def summary_text(s: Settings, days: int = 7) -> str:
@@ -80,4 +81,5 @@ def summary_text(s: Settings, days: int = 7) -> str:
     roi = f", {m['pnl'] / m['staked'] * 100:+.0f}% on ${m['staked']:.2f} staked" if m["staked"] else ""
     return (f"Shadow auto-trading ({state}), last {days} days: {m['won']} won of {m['settled']} settled, "
             f"{'+' if m['pnl'] >= 0 else '-'}${abs(m['pnl']):.2f}{roi}; {m['open']} open. "
-            f"Of these, {m['proven_settled']} were made while the model was proven ({m['proven_pnl']:+.2f}). No real money moved.")
+            + (f"Average price {m['avg_price']:.2f}, so it needs {m['avg_price'] * 100:.0f}% wins just to break even. " if m["avg_price"] else "")
+            + f"Of these, {m['proven_settled']} were made while the model was proven ({m['proven_pnl']:+.2f}). No real money moved.")

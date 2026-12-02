@@ -29,7 +29,7 @@ only in the server `.env` (entered with `read -s`). Tests use fake tokens only.
 - Deploy: `git pull` -> apply new migrations -> `docker compose -f docker-compose.prod.yml up -d --build`.
 - Migrations are applied by hand, in order:
   `docker exec -i mlearning-db-1 psql -U mlesprint -d mlesprint -1 -v ON_ERROR_STOP=1 < supabase/migrations/<file>.sql`
-  Applied so far: up to `20261129000017_bot_users.sql`.
+  Applied so far: up to `20261129000017_bot_users.sql`. Next: `20261129000018_guest_fees.sql` (guest fees).
 - Don't restart `updown` during a backfill. Logs: `docker compose -f docker-compose.prod.yml logs --tail=50 updown`.
 
 ## Key code
@@ -41,7 +41,7 @@ only in the server `.env` (entered with `read -s`). Tests use fake tokens only.
 - `app/bitcoin/bankroll.py` one ledger; `chat_id NULL` = owner (shared with the website).
 - `app/logsafe.py` redacts the bot token from logs.
 - Frontend: Next.js 16 (`frontend/src/app/page.tsx`, `components/bitcoin/updown-panel.tsx`).
-- Tests: `cd backend && python -m pytest -q` (embedded Postgres with all migrations; 342 pass).
+- Tests: `cd backend && python -m pytest -q` (embedded Postgres with all migrations; 344 pass).
 
 ## State (2026-11-29)
 - Model on ~7 days of data: accuracy 75.3% vs market 73.5%, log loss 0.483 vs market 0.481, backtest 18/20. Not

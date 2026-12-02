@@ -28,6 +28,7 @@ import httpx
 import psycopg
 from psycopg.types.json import Jsonb
 
+from app import fees
 from app.bitcoin import bankroll
 from app.config import Settings
 from app.db import get_pool
@@ -46,12 +47,15 @@ Reply with:
 - /bets: your open bets
 - /pause, /resume: stop or restart pings
 - /shadow: how the bot's own (shadow) trades did; /stop and /go switch auto-trading off and on
+- /agents: the three shadow agents (pessimistic, realistic, optimistic) side by side
 - /reset 20: start the bankroll fresh after a deposit or withdrawal
 - /users, /approve ID, /block ID: who else may use me
+- /fees: what guests owe you; /paid ID [amount] confirms a payment, /waive ID [amount] clears fees
 Anything else: ask me in plain words.
 
 PAPER signals come from a model that has not proven itself yet: practice only, no real money."""
-OWNER_ONLY = {"/shadow", "shadow", "/stop", "stop trading", "/go", "go", "/users", "users"}
+OWNER_ONLY = {"/shadow", "shadow", "/agents", "agents", "/stop", "stop trading", "/go", "go", "/users", "users"}
+GUEST_FEES = "- /fees, /pay, /paid <tx hash>: your fee ({rate:g}% of the profit on each winning bet) and how to pay it"
 DISCLAIMER = ("This is an experimental model, not financial advice. You place every bet yourself, with your own money: only bet "
               "what you can afford to lose. Polymarket is not allowed in every country; check yours.")
 
@@ -59,7 +63,10 @@ DISCLAIMER = ("This is an experimental model, not financial advice. You place ev
 def help_text(s: Settings, guest: bool) -> str:
     if not guest:
         return HELP
-    lines = [ln for ln in HELP.splitlines() if not ln.startswith(("- /shadow", "- /users"))]
+    lines = [ln for ln in HELP.splitlines() if not ln.startswith(("- /shadow", "- /agents", "- /users", "- /fees"))]
+    if s.fees_enabled:
+        at = next(i for i, ln in enumerate(lines) if ln.startswith("- /reset"))
+        lines.insert(at + 1, GUEST_FEES.format(rate=s.fee_rate * 100))
     if not s.telegram_guest_claude:
         lines = [ln for ln in lines if not ln.startswith("Anything else")]
     return "\n".join(lines) + "\n\n" + DISCLAIMER
@@ -98,7 +105,8 @@ def recipients(s: Settings) -> list[tuple[str, str | None]]:
     The owner's ledger key is None (the ledger the website shares); a guest's is their chat id."""
     out = [] if not s.telegram_chat_id or get_state("paused") else [(str(s.telegram_chat_id), None)]
     for u in users():
-        if u["status"] == "active" and u["chat_id"] != str(s.telegram_chat_id) and not get_state(_key("paused", u["chat_id"])):
+        if (u["status"] == "active" and u["chat_id"] != str(s.telegram_chat_id) and not get_state(_key("paused", u["chat_id"]))
+                and not fees.signals_paused(s, u["chat_id"])):
             out.append((u["chat_id"], u["chat_id"]))
     return out
 
@@ -295,8 +303,16 @@ def handle(s: Settings, text: str, now: datetime | None = None, chat: str | None
     t = text.strip().lower()
     if t.startswith("/start") or t in ("/help", "help", "?"):
         return help_text(s, guest)
-    if guest and (t in OWNER_ONLY or t.startswith(("/approve", "/block"))):
+    if guest and (t in OWNER_ONLY or t.startswith(("/approve", "/block", "/waive"))):
         return "Only the owner can do that."
+    if t in ("/fees", "fees"):
+        return fees.guest_text(s, chat) if guest else fees.owner_text(s)
+    if guest and t in ("/pay", "pay"):
+        return fees.guest_pay(s, chat)
+    if guest and (m := re.fullmatch(r"/?paid\s+(\S+)", text.strip(), re.I)):
+        return fees.guest_paid(s, chat, m.group(1), bot)
+    if not guest and (m := re.fullmatch(rf"/(paid|waive)\s+(-?\d+)(?:\s+{NUM})?", t)):
+        return fees.owner_settle(s, m.group(1), m.group(2), m.group(3), bot)
     if t in ("/status", "status"):
         return status_text(s, chat)
     if t in ("/daily", "daily", "plan", "/plan"):
@@ -328,6 +344,10 @@ def handle(s: Settings, text: str, now: datetime | None = None, chat: str | None
     if t in ("/shadow", "shadow"):
         from app.updown import autotrade
         return autotrade.summary_text(s)
+    if t in ("/agents", "agents"):
+        from app.updown import agents, model
+        ch = model.champion()
+        return agents.report_text(agents.report(7), (ch["metrics"].get("profiles") if ch else None))
     if m := re.fullmatch(rf"/?reset\s+{NUM}", t):
         st = bankroll.record(_num(m.group(1)), s, source="telegram", reset=True, note="reset from Telegram", chat=chat)
         return f"Fresh start: ${st['balance']:.2f}, all of it active, vault at $0. Your best is now ${st['peak']:.2f}."
@@ -376,12 +396,17 @@ def on_resolved(s: Settings, slug: str, outcome: str, label: str, notify) -> Non
     by_chat: dict[str | None, list] = {}
     for b in bets:
         by_chat.setdefault(b["chat_id"], []).append(b)
+    new_fees = fees.accrue(s, bets, outcome)
     for ledger, bs in by_chat.items():
         profit = sum((float(b["stake"]) / float(b["price"]) - float(b["stake"])) if b["side"] == outcome else -float(b["stake"]) for b in bs)
         st = bankroll.latest(ledger)
         guess = f" Your balance should now be about ${st['balance'] + profit:.2f}." if st else ""
+        fee = ""
+        if s.fees_enabled and new_fees.get(ledger):
+            fee = (f" Fee ({s.fee_rate * 100:g}% of the profit): {fees.money(new_fees[ledger])}; you owe "
+                   f"{fees.money(fees.owed(ledger))} in total (/fees).")
         notify(f"{label}: {outcome.upper()} won. You {'won' if profit >= 0 else 'lost'} ${abs(profit):.2f}.{guess} "
-               "Reply with your exact balance and I will update the savings.", chat=ledger)
+               f"Reply with your exact balance and I will update the savings.{fee}", chat=ledger)
     g = next((g for g in sigs if g["notified"]), None)
     if g:
         won = g["side"] == outcome

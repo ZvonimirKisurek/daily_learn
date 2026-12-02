@@ -16,6 +16,7 @@ import threading
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from statistics import median
 
 import httpx
 from psycopg.types.json import Jsonb
@@ -27,6 +28,7 @@ from app.config import Settings, get_settings
 from app.db import get_pool
 from app.updown import features as ft
 from app.updown import model as md
+from app.updown import verify
 
 log = logging.getLogger(__name__)
 ET = "America/New_York"
@@ -141,6 +143,9 @@ class Live:
         self.regime: ft.Regime | None = None
         self.champ: dict | None = None
         self._t_candles = self._t_model = self._t_resolve = self._t_regime = 0.0
+        self._agent_seen: set = set()  # (agent, slug, side) already signalled: spares the database a write per tick
+        self._db_basis: list[float] = []
+        self._t_db_basis = self._t_warn_feed = self._t_warn_price = 0.0
 
     # -- slow-changing inputs
     def refresh(self, now: float) -> None:
@@ -151,7 +156,11 @@ class Live:
             self.series = cdl.load(_utc(now - 1441 * 60 - 120), _utc(now + 60))
             self._t_candles = now
         if now - self._t_model >= 300:
-            self.champ = md.champion()
+            ch = md.champion()
+            if ch is not None and not md.usable(ch):
+                log.warning("updown: champion %s was trained on other features; no predictions until the next training", ch["version"])
+                ch = None
+            self.champ = ch
             self._t_model = now
         if now - self._t_regime >= 3600:
             self.regime = md.load_regime()
@@ -169,19 +178,50 @@ class Live:
             w = {"slug": slug, "minutes": minutes, "start": start, "end": u.end.timestamp(), "u": u, "k": None, "k_source": None,
                  "basis": None, "tried": 0.0}
             self.windows = {k: v for k, v in self.windows.items() if v["end"] > now - 3600} | {slug: w}
-        if w["k"] is None and now - w["tried"] >= 15:
-            # Official numbers first (published only after a window ends, so usually not yet), then the live Chainlink
-            # feed's reading of the window start, which is what the market's page shows as "Price To Beat".
+            self._agent_seen = {k for k in self._agent_seen if k[1] in self.windows}
+        if w["k_source"] != "official" and now - w["tried"] >= 15 and self.series is not None:
+            # Official numbers first (the previous window's final price; Polymarket can take minutes to publish it),
+            # then the live Chainlink feed's reading of the window start (what the market's page shows as "Price To
+            # Beat"), then Coinbase at the start corrected by the recent Chainlink-Coinbase gap. An estimate is replaced
+            # by the official number as soon as it appears. Without the last fallback a dead feed meant no price to
+            # beat for minutes, so no prediction and no signal for most of every 5-minute window (2026-11-30).
             w["tried"] = now
             prev = pm.get_updown(self.http, minutes, start - minutes * 60)
-            k, source = (w["u"].price_to_beat, "official") if w["u"].price_to_beat else \
-                        (prev.final_price, "official") if prev and prev.final_price else \
-                        (self.feed_price_to_beat(start), "chainlink")
-            if k and self.series is not None:
-                w["k"], w["k_source"], w["basis"] = round(k, 2), source, basis_for(self.series, start, k)
+            official = w["u"].price_to_beat or (prev.final_price if prev and prev.final_price else None)
+            if official:
+                k, source, basis = official, "official", basis_for(self.series, start, official)
+            elif w["k"] is None and (k := self.feed_price_to_beat(start)):
+                source, basis = "chainlink", basis_for(self.series, start, k)
+            elif w["k"] is None and (c := coinbase_at(self.series, start)) is not None and (b := self.recent_basis(now)) is not None:
+                k, source, basis = c + b, "coinbase+basis", b
+            else:
+                k = None
+            if k:
+                w["k"], w["k_source"], w["basis"] = round(k, 2), source, basis if basis is not None else w["basis"]
                 with get_pool().connection() as conn:
-                    conn.execute("update updown_windows set price_to_beat = %s, basis = coalesce(basis, %s) where slug = %s", (k, w["basis"], slug))
+                    conn.execute("update updown_windows set price_to_beat = %s, basis = coalesce(%s, basis) where slug = %s",
+                                 (k, w["basis"] if source != "coinbase+basis" else None, slug))
+        if w["k"] is not None and w["basis"] is None and self.series is not None:
+            w["basis"] = basis_for(self.series, start, w["k"])  # the start candle can arrive a minute late
         return w
+
+    def recent_basis(self, now: float) -> float | None:
+        """The Chainlink-Coinbase gap measured in the last windows (median of up to 5). It moves slowly, so it is a fair
+        stand-in for a window whose own gap is not measured yet."""
+        vals = [w["basis"] for w in sorted(self.windows.values(), key=lambda w: -w["start"])
+                if w["basis"] is not None and w["k_source"] != "coinbase+basis"][:5]
+        if not vals:
+            if now - self._t_db_basis >= 60 and self.series is not None:
+                self._t_db_basis = now
+                with get_pool().connection() as conn:   # finished windows carry the official start price
+                    rows = conn.execute("""select extract(epoch from start_at) as s, price_to_beat, basis from updown_windows
+                                           where outcome is not null and price_to_beat is not null and start_at > %s
+                                           order by start_at desc limit 10""", (_utc(now - 6 * 3600),)).fetchall()
+                gaps = [float(r["basis"]) if r["basis"] is not None else basis_for(self.series, float(r["s"]), float(r["price_to_beat"]))
+                        for r in rows]
+                self._db_basis = [g for g in gaps if g is not None][:5]
+            vals = self._db_basis
+        return round(float(median(vals)), 2) if vals else None
 
     def feed_price_to_beat(self, start: float) -> float | None:
         if not self.feed:
@@ -194,12 +234,20 @@ class Live:
         live = self.feed.latest(now) if self.feed else None
         spot = live if live is not None else cdl.spot(self.http)
         out = []
+        if self.feed and live is None and now - self._t_warn_feed >= 300:
+            self._t_warn_feed = now
+            log.warning("updown: the Chainlink feed has no fresh price (connected=%s); using Coinbase + the measured gap", self.feed.connected)
         for minutes in pm.DURATIONS:
             try:
                 w = self.window(minutes, now)
                 if w:
-                    # Chainlink when the feed is live; otherwise Coinbase corrected by this window's measured gap
-                    price = spot if live is not None else (spot + w["basis"] if w["basis"] is not None else None)
+                    # Chainlink when the feed is live; otherwise Coinbase corrected by this window's measured gap (or the
+                    # recent gap, until this window's own is known)
+                    basis = w["basis"] if w["basis"] is not None else self.recent_basis(now) if w["k"] is not None else None
+                    price = spot if live is not None else (spot + basis if basis is not None else None)
+                    if price is None and now - self._t_warn_price >= 300:
+                        self._t_warn_price = now
+                        log.warning("updown %sm: no price to beat or no BTC price on its basis yet (k=%s): no prediction", minutes, w["k"])
                     out.append(self.observe(w, price, now, "chainlink" if live is not None else "coinbase+basis"))
             except (httpx.HTTPError, ValueError, KeyError) as exc:
                 log.warning("updown %sm tick failed: %r", minutes, exc)
@@ -228,9 +276,16 @@ class Live:
             conn.execute("""insert into updown_snapshots (slug, at, btc, up_price, up_ask, down_ask, source, p_model, model_version)
                             values (%s,%s,%s,%s,%s,%s,'live',%s,%s) on conflict (slug, at) do nothing""",
                          (w["slug"], _utc(now), snap["btc"], up_price, up_ask, down_ask, snap["p_model"], self.champ["version"] if self.champ else None))
+        up_cost = md.side_cost(up_ask, u.fee_rate, u.fee_exponent)
+        down_cost = md.side_cost(down_ask, u.fee_rate, u.fee_exponent)
+        try:
+            from app.updown import agents
+            snap["agents"] = agents.on_tick(self.s, slug=w["slug"], minutes=w["minutes"], secs_left=w["end"] - now, p_up=snap["p_model"],
+                                            up_cost=up_cost, down_cost=down_cost, now=now,
+                                            model_version=self.champ["version"] if self.champ else None, seen=self._agent_seen)
+        except Exception:  # noqa: BLE001 - migration 20 not applied yet; the agents must never stop the loop
+            log.exception("shadow agents failed")
         if snap["p_model"] is not None:
-            up_cost = md.side_cost(up_ask, u.fee_rate, u.fee_exponent)
-            down_cost = md.side_cost(down_ask, u.fee_rate, u.fee_exponent)
             sig = md.signal(snap["p_model"], up_cost, down_cost, w["end"] - now, self.s)
             if sig:
                 snap["signal"] = self.fire(w, snap, sig, up_cost, down_cost)
@@ -283,19 +338,30 @@ class Live:
             except (ValueError, KeyError, IndexError):
                 continue
             if u.outcome:
+                # The official start price against Coinbase at the start: the gap the next windows fall back on while
+                # the Chainlink feed is silent (recent_basis).
+                gap = basis_for(self.series, u.start.timestamp(), u.price_to_beat) if self.series is not None else None
                 with get_pool().connection() as conn:
                     conn.execute("""update updown_windows set outcome = %s, resolved_at = now(), final_price = %s,
-                                           price_to_beat = coalesce(%s, price_to_beat) where slug = %s and outcome is null""",
-                                 (u.outcome, u.final_price, u.price_to_beat, u.slug))
+                                           price_to_beat = coalesce(%s, price_to_beat), basis = coalesce(basis, %s)
+                                    where slug = %s and outcome is null""",
+                                 (u.outcome, u.final_price, u.price_to_beat, gap, u.slug))
                 done.append({"slug": u.slug, "outcome": u.outcome, "label": label(u)})
+                c = self.cross_check(u)
                 try:
                     from app.updown import autotrade
                     for t in autotrade.settle(u.slug, u.outcome):
                         if self.say:
                             self.say(f"Shadow trade {t['side'].upper()} on {label(u)}: {'won' if t['won'] else 'lost'} "
-                                     f"{'+' if t['pnl'] >= 0 else '-'}${abs(t['pnl']):.2f} (no real money).")
+                                     f"{'+' if t['pnl'] >= 0 else '-'}${abs(t['pnl']):.2f} (no real money)."
+                                     + (f"\n{verify.text(label(u), c)}" if c else ""))
                 except Exception:  # noqa: BLE001
                     log.exception("could not settle shadow trades for %s", u.slug)
+                try:
+                    from app.updown import agents
+                    agents.settle(u.slug, u.outcome)
+                except Exception:  # noqa: BLE001 - migration 20 not applied yet
+                    log.exception("could not settle shadow agents for %s", u.slug)
                 if self.say:
                     try:
                         from app import assistant
@@ -303,6 +369,21 @@ class Live:
                     except Exception:  # noqa: BLE001
                         log.exception("could not settle bets for %s", u.slug)
         return done
+
+    def cross_check(self, u: pm.UpDown) -> dict | None:
+        """Second opinions on an official result (app/updown/verify.py); a failure here never blocks settlement."""
+        try:
+            start, end = u.start.timestamp(), u.end.timestamp()
+            feed = self.feed
+            c = verify.check(u.outcome, price_to_beat=u.price_to_beat, final_price=u.final_price,
+                             feed_start=feed.twap(start, 60) if feed else None, feed_end=feed.twap(end, 60) if feed else None,
+                             coinbase_start=coinbase_at(self.series, start) if self.series is not None else None,
+                             coinbase_end=coinbase_at(self.series, end) if self.series is not None else None)
+            verify.record(u.slug, c)
+            return c
+        except Exception:  # noqa: BLE001 - migration 19 not applied yet, or a reading failed
+            log.exception("settlement cross-check failed for %s", u.slug)
+            return None
 
 
 def _guests() -> int:
@@ -370,6 +451,9 @@ def run_forever(settings: Settings | None = None, stop: threading.Event | None =
         try:
             live.tick(t0)
             daily.maybe_send(s, bot, t0)
+            if s.fees_enabled:
+                from app import fees
+                fees.maybe_invoice(s, bot, t0)
         except Exception:  # noqa: BLE001 - keep running through network blips and exchange hiccups
             log.exception("updown tick failed")
         stop.wait(max(1.0, s.updown_tick_seconds - (time.time() - t0)))

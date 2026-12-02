@@ -119,6 +119,11 @@ def text(s: Settings, p: dict, chat: str | None = None) -> str:
             lines.append(autotrade.summary_text(s))
         except Exception:  # noqa: BLE001 - migration 16 not applied yet
             pass
+        try:
+            from app.updown import agents
+            lines.append(agents.summary_line(agents.report(7)))
+        except Exception:  # noqa: BLE001 - migration 20 not applied yet
+            pass
     if st is None or st["created_at"] < datetime.now(timezone.utc) - timedelta(hours=20):
         lines.append("What is your balance right now? Reply with just the number, for example 12.40.")
     else:

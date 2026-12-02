@@ -173,11 +173,22 @@ class Settings(BaseSettings):
     updown_daily_hour: int = 9  # the morning message, in bitcoin_bet_timezone
     autotrade_mode: Literal["off", "shadow"] = "shadow"  # shadow = record the trades it would place; no money moves
     autotrade_max_bet: float = 2.0  # no single (shadow) trade above this, USD
+    shadow_agents: bool = True  # three shadow agents (pessimistic / realistic / optimistic) trade every signal on paper
     autotrade_max_daily_loss: float = 5.0  # stop trading for the day once settled losses reach this, USD
     telegram_bot_token: str = ""  # from @BotFather; empty = no Telegram
     telegram_chat_id: str = ""
     telegram_invite_code: str = ""  # optional: newcomers who send /start <code> are let in without waiting for /approve
     telegram_guest_claude: bool = False  # let other users' free questions use YOUR Claude subscription  # only this chat may talk to the bot (the bot tells you the id the first time you write)
+    # --- Guest fees (app/fees.py): a cut of every winning guest bet, owed to you and paid in batches in USDT ---
+    fees_enabled: bool = False  # off = fees are only tracked for you; guests are never shown, billed or paused
+    fee_rate: float = 0.01  # share of a won bet's profit (payout minus stake)
+    fee_wallet_address: str = ""  # YOUR receive-only USDT address (never a private key or seed phrase)
+    fee_chain: str = "Polygon"  # the network of that address: Polygon, BSC or TRON (cheap transfers)
+    fee_invoice_threshold: float = 5.0  # send an invoice as soon as a guest owes this much...
+    fee_weekly_min: float = 1.0  # ...and once a week (fee_invoice_weekday) when they owe at least this
+    fee_invoice_weekday: int = 0  # 0 = Monday, at updown_daily_hour in bitcoin_bet_timezone
+    fee_grace_days: int = 7  # an invoice unpaid this long is overdue
+    fee_pause_unpaid: bool = False  # true = overdue guests get no signals until they pay
 
 
     @property

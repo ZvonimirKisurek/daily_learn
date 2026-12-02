@@ -21,6 +21,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
+from statistics import NormalDist
+
 import numpy as np
 
 from app.config import Settings, get_settings
@@ -30,6 +32,7 @@ from app.bitcoin import candles as cdl
 from app.updown import features as ft
 
 log = logging.getLogger(__name__)
+_N = NormalDist()
 ROW_SPACING_S = 20  # at most one training row per window every 20 s: neighbouring rows are near-duplicates
 BACKFILL_SPREAD = 0.01  # history has trade prices, not asks: assume paying 1c above them (conservative)
 
@@ -39,13 +42,17 @@ def side_cost(price: float | None, rate: float, exponent: float) -> float | None
     return None if price is None or not 0 < price < 1 else price + fee_per_share(price, rate, exponent)
 
 
-def signal(p_up: float, up_cost: float | None, down_cost: float | None, secs_left: float, s: Settings) -> tuple[str, float, float] | None:
+def signal(p_up: float, up_cost: float | None, down_cost: float | None, secs_left: float, s: Settings, *,
+           prob: float | None = None, edge: float | None = None, min_secs: float | None = None) -> tuple[str, float, float] | None:
     """(side, P(side), cost of one share) when the model is >= the threshold on a side AND that beats the cost by the
-    minimum edge AND there is still time to act. Shared by the live loop and the backtest, so both mean the same."""
-    if secs_left < s.updown_alert_min_secs:
+    minimum edge AND there is still time to act. Shared by the live loop and the backtest, so both mean the same.
+    prob / edge / min_secs override the alert rule's settings (the shadow agents use their own, app/updown/agents.py)."""
+    prob = s.updown_alert_prob if prob is None else prob
+    edge = s.updown_min_edge if edge is None else edge
+    if secs_left < (s.updown_alert_min_secs if min_secs is None else min_secs):
         return None
     for side, p, cost in (("up", p_up, up_cost), ("down", 1 - p_up, down_cost)):
-        if cost is not None and p >= s.updown_alert_prob and p - cost >= s.updown_min_edge:
+        if cost is not None and p >= prob and p - cost >= edge:
             return side, p, cost
     return None
 
@@ -72,7 +79,7 @@ def load_regime() -> ft.Regime:
 
 def matrix(rows: list[dict], candles: cdl.Series, regime: ft.Regime) -> dict:
     """Rows -> X, y and what evaluation needs (window, market price, costs, time left), thinned to ROW_SPACING_S."""
-    X, y, win, pm, pa, up_cost, down_cost, left = [], [], [], [], [], [], [], []
+    X, y, win, pm, pa, up_cost, down_cost, left, ats, real = [], [], [], [], [], [], [], [], [], []
     last: dict[str, float] = {}
     for r in rows:
         at = float(r["at"])
@@ -87,13 +94,19 @@ def matrix(rows: list[dict], candles: cdl.Series, regime: ft.Regime) -> dict:
         da = float(r["down_ask"]) if live and r["down_ask"] is not None else min(1 - float(r["up_price"]) + BACKFILL_SPREAD, 0.99)
         X.append(x); y.append(1 if r["outcome"] == "up" else 0); win.append(float(r["start"]) + int(r["minutes"]) / 100)
         pm.append(float(r["up_price"])); pa.append(p_an); up_cost.append(side_cost(ua, rate, expo)); down_cost.append(side_cost(da, rate, expo))
-        left.append(float(r["end_"]) - at)
-    return {"X": np.array(X), "y": np.array(y), "window": np.array(win), "p_market": np.array(pm), "p_analytic": np.array(pa),
-            "up_cost": up_cost, "down_cost": down_cost, "secs_left": np.array(left)}
+        left.append(float(r["end_"]) - at); ats.append(at)
+        real.append(live and r["down_ask"] is not None)
+    X = np.array(X)
+    zt = X[:, ft.FEATURES.index("z_twap")] if len(X) else np.array([])
+    return {"X": X, "y": np.array(y), "window": np.array(win), "p_market": np.array(pm), "p_analytic": np.array(pa),
+            "p_analytic_twap": np.array([_N.cdf(float(v)) for v in zt]),
+            "up_cost": up_cost, "down_cost": down_cost, "secs_left": np.array(left), "at": np.array(ats), "real": np.array(real, dtype=bool)}
 
 
 # ----------------------------------------------------------------------------------------------- scoring
 def scores(p: np.ndarray, y: np.ndarray) -> dict:
+    if len(y) == 0:
+        return {"n": 0, "log_loss": None, "brier": None, "accuracy": None, "sure90_n": 0, "sure90_hit": None}
     p = np.clip(p, 1e-4, 1 - 1e-4)
     sure = np.maximum(p, 1 - p) >= 0.9
     return {"n": int(len(y)), "log_loss": round(float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))), 5),
@@ -101,25 +114,46 @@ def scores(p: np.ndarray, y: np.ndarray) -> dict:
             "sure90_n": int(sure.sum()), "sure90_hit": round(float(np.mean((p[sure] >= 0.5) == (y[sure] == 1))), 4) if sure.any() else None}
 
 
-def backtest(p: np.ndarray, d: dict, s: Settings) -> dict:
-    """Replay the alert rule: the first qualifying moment of each window is one $1 bet at the cost then."""
+def backtest(p: np.ndarray, d: dict, s: Settings, profile=None) -> dict:
+    """Replay the alert rule: the first qualifying moment of each window is one $1 bet at the cost then.
+
+    With a `profile` (app/updown/agents.Profile) the replay uses that agent's thresholds, and the bet is filled at the
+    first moment at least `delay_s` later in the same window, at that moment's cost plus the agent's slippage (missed
+    if the window has no later moment, or the price has reached 0.99). History has a row every 20-60 s, so a delayed
+    fill is, if anything, later than the agent's delay: conservative."""
     taken: set[tuple[float, str]] = set()
-    bets = wins = 0
-    pnl = 0.0
+    bets = wins = missed = 0
+    pnl = paid = 0.0
     results: list[float] = []
+    rules = {} if profile is None else {"prob": profile.min_prob, "edge": profile.min_edge, "min_secs": profile.min_secs}
+    rows_of: dict[float, list[int]] = {}
+    if profile is not None and profile.delay_s > 0:
+        for i, w in enumerate(d["window"]):
+            rows_of.setdefault(float(w), []).append(i)
     for i in range(len(p)):
-        sig = signal(float(p[i]), d["up_cost"][i], d["down_cost"][i], float(d["secs_left"][i]), s)
+        sig = signal(float(p[i]), d["up_cost"][i], d["down_cost"][i], float(d["secs_left"][i]), s, **rules)
         if not sig or (d["window"][i], sig[0]) in taken:
             continue
         taken.add((d["window"][i], sig[0]))
+        cost = sig[2]
+        if profile is not None:
+            j = i
+            if profile.delay_s > 0:
+                later = [k for k in rows_of[float(d["window"][i])] if d["at"][k] >= d["at"][i] + profile.delay_s]
+                j = min(later, key=lambda k: d["at"][k]) if later else None
+            c = None if j is None else d[f"{sig[0]}_cost"][j]
+            if c is None or c + profile.slippage >= 0.99:
+                missed += 1
+                continue
+            cost = c + profile.slippage
         won = (sig[0] == "up") == (d["y"][i] == 1)
-        bets += 1; wins += int(won)
-        results.append((1 / sig[2] - 1) if won else -1.0)
+        bets += 1; wins += int(won); paid += cost
+        results.append((1 / cost - 1) if won else -1.0)
         pnl += results[-1]
     days = max((float(np.max(d["window"])) - float(np.min(d["window"]))) / 86400, 1 / 24) if len(d["window"]) else None
     return {"bets": bets, "wins": wins, "hit_rate": round(wins / bets, 4) if bets else None, "pnl_per_dollar": round(pnl, 3),
             "roi": round(pnl / bets, 4) if bets else None, "bets_per_day": round(bets / days, 1) if days and bets else None,
-            **evidence(results)}
+            "avg_price": round(paid / bets, 4) if bets else None, "missed": missed, **evidence(results)}
 
 
 def evidence(results: list[float], z: float = 1.645) -> dict:
@@ -168,7 +202,26 @@ def fit(kind: str, X: np.ndarray, y: np.ndarray) -> dict:
     return to_params(kind, mean, std, list(zip(m.coefs_, m.intercepts_)))
 
 
+def news_value(kind: str, Xtr: np.ndarray, ytr: np.ndarray, Xva: np.ndarray, yva: np.ndarray, ll_with: float) -> dict:
+    """Does Claude's daily news view help the 5m/15m model? Refit the same kind of model with the news inputs held at
+    zero and compare log loss on the same newest windows. `gain` > 0 means the news features made it better."""
+    idx = [ft.FEATURES.index(f) for f in ft.NEWS_FEATURES]
+    Xtr, Xva = Xtr.copy(), Xva.copy()
+    Xtr[:, idx] = 0.0
+    Xva[:, idx] = 0.0
+    try:
+        ll_without = scores(predict(fit(kind, Xtr, ytr), Xva), yva)["log_loss"]
+    except ValueError:
+        return {"log_loss_without": None, "gain": None}
+    return {"log_loss_without": ll_without, "gain": round(ll_without - ll_with, 5)}
+
+
 # ----------------------------------------------------------------------------------------------- champion
+def usable(ch: dict | None) -> bool:
+    """A champion trained on a different feature list must not be fed today's features (same length or not)."""
+    return bool(ch) and ch["params"].get("features") == list(ft.FEATURES)
+
+
 def champion() -> dict | None:
     with get_pool().connection() as conn:
         return conn.execute("select version, kind, params, metrics, created_at, review from updown_models where is_champion").fetchone()
@@ -192,25 +245,37 @@ def train(settings: Settings | None = None, *, min_windows: int = 60) -> dict:
     if len(np.unique(d["y"][tr])) < 2:
         return {"status": "one_class", "note": "Training windows all resolved the same way; wait for more data."}
 
-    base = {"market": scores(d["p_market"][va], d["y"][va]), "analytic": scores(d["p_analytic"][va], d["y"][va])}
+    base = {"market": scores(d["p_market"][va], d["y"][va]), "analytic": scores(d["p_analytic"][va], d["y"][va]),
+            "analytic_twap": scores(d["p_analytic_twap"][va], d["y"][va])}
+    # Bets are only replayed where real order-book asks were recorded (the live loop). Backfilled history has minute
+    # trade prices that can lag BTC by a minute: "buying" at them is buying the past, and it made a 0.56 average price
+    # with a 99% hit rate look possible (2026-11-30). Those rows still teach the model; they never judge its bets.
+    lv = va & d["real"]
+    dv = {k: (v[lv] if isinstance(v, np.ndarray) else [x for x, m in zip(v, lv) if m]) for k, v in d.items()}
     cands = {}
     for kind in ("logistic", "mlp"):
         params = fit(kind, d["X"][tr], d["y"][tr])
         p = predict(params, d["X"][va])
-        cands[kind] = (params, scores(p, d["y"][va]), backtest(p, {k: (v[va] if isinstance(v, np.ndarray) else [x for x, m in zip(v, va) if m]) for k, v in d.items()}, s))
+        cands[kind] = (params, scores(p, d["y"][va]), backtest(p[d["real"][va]], dv, s), p[d["real"][va]])
     kind = min(cands, key=lambda k: cands[k][1]["log_loss"])
-    params, sc, bt = cands[kind]
+    params, sc, bt, p_va = cands[kind]
+    live = {"model": scores(p_va, dv["y"]), "market": scores(dv["p_market"], dv["y"]), "rows": int(lv.sum()),
+            "windows": int(len(np.unique(dv["window"])))}
+    from app.updown.agents import PROFILES
+    profiles = {pr.name: backtest(p_va, dv, s, pr) for pr in PROFILES}
+    news = news_value(kind, d["X"][tr], d["y"][tr], d["X"][va], d["y"][va], sc["log_loss"])
 
     current = champion()
     cur_ll = None
     if current and current["params"].get("features") == list(ft.FEATURES):
         cur_ll = scores(predict(current["params"], d["X"][va]), d["y"][va])["log_loss"]
     promote = cur_ll is None or sc["log_loss"] <= cur_ll + 1e-4
-    proven = bool(sc["log_loss"] < base["market"]["log_loss"] and bt["bets"] >= s.updown_trust_min_bets and bt["pnl_per_dollar"] > 0)
+    proven = bool(live["model"]["log_loss"] is not None and live["model"]["log_loss"] < live["market"]["log_loss"]
+                  and bt["bets"] >= s.updown_trust_min_bets and bt["pnl_per_dollar"] > 0)
     metrics = {"windows_train": int(len(np.unique(d["window"][tr]))), "windows_validation": int(len(np.unique(d["window"][va]))),
-               "rows_train": int(tr.sum()), "rows_validation": int(va.sum()), "model": sc, "baselines": base, "backtest": bt,
+               "rows_train": int(tr.sum()), "rows_validation": int(va.sum()), "model": sc, "baselines": base, "live": live, "backtest": bt,
                "other": {k: v[1] for k, v in cands.items() if k != kind}, "champion_log_loss_before": cur_ll,
-               "promoted": promote, "proven": proven, "alert_rule": {"prob": s.updown_alert_prob, "min_edge": s.updown_min_edge,
+               "promoted": promote, "proven": proven, "profiles": profiles, "news": news, "alert_rule": {"prob": s.updown_alert_prob, "min_edge": s.updown_min_edge,
                                                                      "min_secs": s.updown_alert_min_secs}}
     version = f"{kind}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}"
     with get_pool().connection() as conn, conn.transaction():
@@ -250,8 +315,15 @@ def describe(metrics: dict) -> str:
                 f". With {bt['bets']} bets the profit is unlikely to be luck (t = {bt['t_stat']})")
     elif bt["bets"] and bt.get("t_stat") is not None:
         hit += ". The rule does not make money yet, so more bets of the same kind will not prove it"
+    lv = metrics.get("live")
+    real = ""
+    if lv is not None:
+        real = (f" On the {lv['windows']} of them with real order-book prices: log loss {lv['model']['log_loss']:.3f} vs the market's "
+                f"{lv['market']['log_loss']:.3f}." if lv["model"]["log_loss"] is not None else
+                " None of them has real order-book prices yet, so no bet can be replayed.")
     return (f"Trained on {metrics['windows_train']} windows, tested on the newest {metrics['windows_validation']}. Accuracy "
             f"{m['accuracy'] * 100:.1f}% (market {mk['accuracy'] * 100:.1f}%), log loss {m['log_loss']:.3f} vs the market's "
-            f"{mk['log_loss']:.3f} (lower is better). Backtest of the >= {metrics['alert_rule']['prob'] * 100:.0f}% rule{hit}. {verdict}")
+            f"{mk['log_loss']:.3f} (lower is better).{real} Backtest of the >= {metrics['alert_rule']['prob'] * 100:.0f}% rule "
+            f"at real asks{hit}. {verdict}")
 
 
