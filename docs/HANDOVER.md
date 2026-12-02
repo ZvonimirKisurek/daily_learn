@@ -41,13 +41,25 @@ only in the server `.env` (entered with `read -s`). Tests use fake tokens only.
 - `app/bitcoin/bankroll.py` one ledger; `chat_id NULL` = owner (shared with the website).
 - `app/logsafe.py` redacts the bot token from logs.
 - Frontend: Next.js 16 (`frontend/src/app/page.tsx`, `components/bitcoin/updown-panel.tsx`).
-- Tests: `cd backend && python -m pytest -q` (embedded Postgres with all migrations; 344 pass).
+- Tests: `cd backend && python -m pytest -q` (embedded Postgres with all migrations; 361 pass).
 
 ## State (2026-11-29)
 - Model on ~7 days of data: accuracy 75.3% vs market 73.5%, log loss 0.483 vs market 0.481, backtest 18/20. Not
   proven; estimate ~280 more bets (~3 weeks) of evidence. Keep it on paper/shadow until proven.
 - Gate.io: has a full API (spot/futures) but no binary Up/Down markets; the model isn't valid there. Only consider
   after Polymarket is proven, with its own shadow test, trade-only keys (no withdrawals) and caps.
+
+## Learning refactor, Phase 0 (2026-12, see docs/REFACTOR_PLAN.md)
+- Done: honest tier labels, advice disclaimers, model pin (`CLAUDE_CODE_MODEL`, `CLAUDE_CODE_SOLVER_MODEL` in server
+  `.env`), learner memo (`LEARNER_MEMO`, `app/curriculum/memo.py`), backlog cap (`LESSON_BACKLOG_CAP`=7), retries +
+  Telegram alerts (`app/curriculum/ops.py`, table `pipeline_events`), content audit (`app/curriculum/audit.py`,
+  table `content_reviews`, page `/audit`).
+- Migration `20261202000021_content_audit.sql` (needs 18-20 from the other session applied first).
+- Audit CLI (in the api container): `python -m app.cli audit-inventory`, `audit-prescreen --limit 20`,
+  `audit-queue --out /tmp/q.md`.
+- Owner's decisions: reviewer 3-5 h/week; solvers on the subscription with a different model; thresholds K=1,
+  mutation kill 70%, backlog 7, warm-up 10 min; memo graded by two passes.
+- Not yet: look-ahead buffer (retries used instead), provisional exam passes on unreviewed levels, Phases 1-4.
 
 ## Open ideas
 - Let the model train more and watch `/shadow` and the "needs about N bets" line in the reports.

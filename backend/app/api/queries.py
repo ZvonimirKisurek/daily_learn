@@ -78,14 +78,14 @@ async def _tasks(conn: AsyncConnection, briefing_id) -> list[dict]:
 
 
 async def fetch_today(conn: AsyncConnection, day: date, track: str = "ai", weekend_lessons: bool = False) -> dict:
-    b = await (await conn.execute("select id, day, completed_at, payload, theme_id, level, track from daily_briefings where day=%s and track=%s",
+    b = await (await conn.execute("select id, day, completed_at, payload, theme_id, level, track, review_status from daily_briefings where day=%s and track=%s",
                                   (day, track))).fetchone()
     week_start = day - timedelta(days=day.weekday())
     t = await (await conn.execute("select id, week_start, payload from weekly_themes where week_start=%s", (week_start,))).fetchone()
     return {
         "date": day, "track": track,
         "state": "ready" if b else "rest" if lv.is_rest_day(day, weekend_lessons) else "pending",
-        "briefing": None if b is None else {"id": b["id"], "day": b["day"], "completed_at": b["completed_at"], "level": b["level"], "track": b["track"],
+        "briefing": None if b is None else {"id": b["id"], "day": b["day"], "completed_at": b["completed_at"], "level": b["level"], "track": b["track"], "review_status": b["review_status"],
                                             "payload": b["payload"], "tasks": await _tasks(conn, b["id"])},
         "weekly_theme": None if t is None or track != "ai" else {"id": t["id"], "week_start": t["week_start"], "theme": t["payload"]},
         "skills": await fetch_skills(conn),

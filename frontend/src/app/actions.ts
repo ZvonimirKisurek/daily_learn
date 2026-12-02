@@ -2,12 +2,12 @@
 
 import { refresh } from "next/cache";
 import {
-  adviseBitcoinBet, answerMath, ApiError, checkBitcoinBet, checkReview, completeTask, getReviewReference, getTask, gradeReview, pulseBitcoin,
+  adviseBitcoinBet, answerMath, postAuditReview, ApiError, checkBitcoinBet, checkReview, completeTask, getReviewReference, getTask, gradeReview, pulseBitcoin,
   putRetro, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro,
+  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -258,6 +258,21 @@ export async function answerMathAction(day: string, idx: number, answer: string)
   try {
     const data = await answerMath(day, idx, answer.trim().slice(0, 60));
     refresh();  // the drill header and the dashboard tile re-render; each problem card keeps its own client state
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+const AUDIT_TYPES = ["quiz_item", "exam_item", "rubric", "reading", "code_task"];
+
+/** Record a reviewer's verdict on one audit item (R1 = you, R2 = an outside reviewer). */
+export async function submitAuditReviewAction(body: AuditReviewInput): Promise<ActionResult<{ recorded: boolean }>> {
+  if (!AUDIT_TYPES.includes(body.artifact_type) || !/^[0-9a-f-]{36}(#\d+)?$/i.test(body.artifact_id) || !body.reviewer.trim())
+    return { ok: false, error: "Invalid review" };
+  try {
+    const data = await postAuditReview({ ...body, reviewer: body.reviewer.trim().slice(0, 80) });
+    refresh();
     return { ok: true, data };
   } catch (e) {
     return { ok: false, error: message(e) };

@@ -88,6 +88,9 @@ export function MissionBoard({ briefing, heading = "Today's Lesson", archived = 
       {lesson && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
           <Badge variant="violet"><GraduationCap className="size-3" /> Level {lesson.level} · {lesson.title}</Badge>
+          {briefing.review_status === "flagged" && <Badge variant="warn" title="An automated check disagreed with part of this lesson (e.g. a quiz answer). A person has not confirmed it yet.">Content under review</Badge>}
+          {briefing.review_status === "reviewed" && <Badge variant="outline" title="A person checked this lesson's flagged or sampled content.">Reviewed</Badge>}
+          {(briefing.review_status === "legacy_unreviewed" || briefing.review_status === "unreviewed") && <span className="text-xs text-muted-foreground" title="AI-written and not yet checked by a person.">Unreviewed content</span>}
           <span className="text-muted-foreground">{lesson.review ? "Review" : `Lesson ${lesson.lesson_number} of ${lesson.lessons_required}`}: <span className="text-foreground">{lesson.topic}</span></span>
         </div>
       )}

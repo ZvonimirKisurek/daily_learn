@@ -2,7 +2,7 @@ import "server-only";
 
 import { withTrack, type Track } from "./tracks";
 import type {
-  NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
+  AuditItem, AuditReviewInput, NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
   GradeResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, Skill, SubmissionResult,
   TaskDetail, Today,
 } from "./types";
@@ -124,3 +124,8 @@ export const putRetro = (weekStart: string, body: RetroInput) => request<Retro>(
 export const getMath = () => request<MathDrill>("/api/math/today");
 export const answerMath = (day: string, idx: number, answer: string) =>
   request<MathAnswer>(`/api/math/${day}/${idx}/answer`, { method: "POST", body: JSON.stringify({ answer }) });
+
+// ---------------------------------------------------------------------------- content audit
+export const getAuditQueue = () => request<AuditItem[]>("/api/audit/queue", {}, 30_000);
+export const getAuditItem = (type: string, id: string) => request<Record<string, unknown>>(`/api/audit/item/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+export const postAuditReview = (body: AuditReviewInput) => request<{ recorded: boolean }>("/api/audit/reviews", { method: "POST", body: JSON.stringify(body) });

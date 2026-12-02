@@ -58,6 +58,7 @@ export interface LessonInfo {
 
 export interface Briefing {
   id: string; day: string; completed_at: string | null; tasks: Task[]; level: number | null; track: Track;
+  review_status?: ReviewStatus;
   payload: { lesson: LessonInfo | null; morning_reading: ReadingMeta; hands_on_task: HandsOnSpec; market_insight: InsightMeta };
 }
 
@@ -328,4 +329,13 @@ export interface MathDrill { day: string; problems: MathProblem[]; attempted: nu
 export interface MathAnswer {
   idx: number; correct: boolean; first_attempt: boolean; counted_correct: boolean; expected: number; solution: string;
   skill: { slug: string; level: number; delta: number } | null;
+}
+
+/** Content audit (Phase 0): how far a lesson's content has been checked. */
+export type ReviewStatus = "legacy_unreviewed" | "unreviewed" | "flagged" | "reviewed";
+export type AuditType = "quiz_item" | "exam_item" | "rubric" | "reading" | "code_task";
+export interface AuditItem { type: AuditType; id: string; why: string; checklist: string[]; r0?: Record<string, unknown> | null }
+export interface AuditReviewInput {
+  artifact_type: AuditType; artifact_id: string; reviewer: string; role: "R1" | "R2";
+  verdict: "approve" | "fix" | "reject" | "flag"; checklist: Record<string, boolean>; notes: string | null; minutes: number | null;
 }

@@ -65,6 +65,30 @@ def _updown(args) -> int:
         if r.get("status") == "trained":
             print("\n" + model.describe(r))
         return 0
+    if args.cmd == "audit-inventory":
+        from app.curriculum import audit
+        rows = audit.inventory()
+        cols = list(rows[0]) if rows else []
+        print("  ".join(cols))
+        for r in rows:
+            print("  ".join(str(r[c]) for c in cols))
+        return 0
+    if args.cmd == "audit-prescreen":
+        from app.curriculum import audit
+        from app.curriculum.llm import make_llm
+        print(audit.prescreen(make_llm(s), s, limit=args.limit))
+        return 0
+    if args.cmd == "audit-queue":
+        import json as _json
+        from app.curriculum import audit
+        q = audit.queue(seed=args.seed)
+        with open(args.out, "w") as f:
+            for it in q:
+                f.write(f"## {it['type']} {it['id']}\n_{it['why']}_\n\n```json\n"
+                        f"{_json.dumps(audit.item_content(it['type'], it['id']), indent=1, default=str)[:6000]}\n```\n\n"
+                        + "".join(f"- [ ] {c}\n" for c in it["checklist"]) + "\nverdict: approve / fix / reject   minutes:   notes:\n\n")
+        print(f"{len(q)} item(s) written to {args.out} (or review them in the app at /audit)")
+        return 0
     if args.cmd == "updown-audit":
         from app.updown import verify
         with pm.client(s) as http:
@@ -170,6 +194,12 @@ def main() -> int:
     bf = sub.add_parser("updown-backfill", help="download finished 5m/15m windows (result + minute prices) for training")
     bf.add_argument("--days", type=float, default=7, help="how far back (default 7 days, ~10 minutes to download)")
     sub.add_parser("updown-train", help="train the 5m/15m model now and print its validation report")
+    sub.add_parser("audit-inventory", help="content audit: lessons, quiz items, rubrics and review status per level")
+    ap = sub.add_parser("audit-prescreen", help="content audit R0: independent solver passes on quizzes + rubric structure checks")
+    ap.add_argument("--limit", type=int, default=20, help="lessons to pre-screen this run (default 20)")
+    aq = sub.add_parser("audit-queue", help="content audit: write the sampled human review queue to a markdown file")
+    aq.add_argument("--out", default="audit_queue.md")
+    aq.add_argument("--seed", type=int, default=0)
     au = sub.add_parser("updown-audit", help="re-check every settled shadow trade against Polymarket's official result + Coinbase")
     au.add_argument("--days", type=float, default=7, help="how far back (default 7 days)")
     ag = sub.add_parser("updown-agents", help="the three shadow agents (pessimistic / realistic / optimistic) side by side")
@@ -298,7 +328,7 @@ def main() -> int:
         return 0
     if args.cmd == "regenerate-lessons":
         return _regenerate_lessons(args)
-    if args.cmd.startswith("updown-") or args.cmd == "telegram-test":
+    if args.cmd.startswith(("updown-", "audit-")) or args.cmd == "telegram-test":
         return _updown(args)
     if args.cmd in ("generate-weekly", "generate-daily"):
         import json

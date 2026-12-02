@@ -115,6 +115,7 @@ class BriefingOut(BaseModel):
     completed_at: datetime | None
     level: int | None = Field(default=None, description="learning-path level; null = a legacy briefing whose tasks are not gated")
     track: str = "ai"
+    review_status: str = Field(default="legacy_unreviewed", description="content audit: legacy_unreviewed | unreviewed | flagged | reviewed")
     payload: BriefingPayloadOut
     tasks: list[TaskOut]
 
@@ -846,3 +847,22 @@ class MathAnswerOut(BaseModel):
     expected: float
     solution: str
     skill: SkillDelta | None
+
+
+class AuditItemOut(BaseModel):
+    type: str
+    id: str
+    why: str
+    checklist: list[str]
+    r0: dict | None = None
+
+
+class AuditReviewIn(BaseModel):
+    artifact_type: Literal["quiz_item", "exam_item", "rubric", "reading", "code_task"]
+    artifact_id: str = Field(min_length=1, max_length=80)
+    reviewer: str = Field(min_length=1, max_length=80)
+    role: Literal["R1", "R2"] = "R2"
+    verdict: Literal["approve", "fix", "reject", "flag"]
+    checklist: dict[str, bool] = {}
+    notes: str | None = Field(default=None, max_length=4000)
+    minutes: int | None = Field(default=None, ge=0, le=600)

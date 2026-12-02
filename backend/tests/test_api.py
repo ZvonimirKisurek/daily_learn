@@ -75,7 +75,7 @@ async def test_today_ready_has_tasks_theme_and_resolved_urls(client, db):
     assert [t["has_content"] for t in body["briefing"]["tasks"]] == [True, False, False]  # the chapter is fetched on demand, not in /today
     assert body["weekly_theme"]["theme"]["title"] and len(body["weekly_theme"]["theme"]["daily_plan"]) == 7
     assert set(body) == {"date", "track", "state", "briefing", "weekly_theme", "skills"}  # response_model fixes the contract
-    assert set(body["briefing"]) == {"id", "day", "completed_at", "level", "track", "payload", "tasks"}
+    assert set(body["briefing"]) == {"id", "day", "completed_at", "level", "track", "review_status", "payload", "tasks"}
 
 
 # --------------------------------------------------------------------------------------------- completion

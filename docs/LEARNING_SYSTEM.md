@@ -3,6 +3,20 @@
 *A description written for outside review. Please evaluate it critically: the pedagogy, the curriculum, the
 anti-hallucination design and the honesty of the measurements. Questions for reviewers are at the end.*
 
+> **Update (Phase 0 of docs/REFACTOR_PLAN.md, 2026-12):** parts of this description are now out of date.
+> - **Tier names** are relabelled honestly: AI track *Foundational I, Foundational II, Applied, Systems I, Systems II,
+>   Production ML Engineer*; management tiers 5-6 are *VP / GM* and *C-Level literacy*. No university equivalence is claimed.
+> - **The AI-written market essay is replaced by a learner-written decision memo** (150-250 words, citing 2-4 supplied
+>   articles as [n]). Code checks the length and citations; two independent grading passes (a sceptical board persona,
+>   the second with the criteria reversed) are combined per criterion by the minimum, and marked *provisional* when they
+>   disagree. The grade is advisory: the memo completes the lesson once it passes the code rules. Skill weight 0.25.
+> - **Content audit:** every lesson carries a review status (legacy_unreviewed / unreviewed / flagged / reviewed) shown
+>   as a badge. An automated pre-screen (three independent solver passes per quiz, rubric structure checks) flags
+>   disputed answer keys; a sampled queue goes to a human reviewer (3-5 h/week) at `/audit`.
+> - **Reliability:** generation is retried at 07:30 and 10:30, failures alert the owner once, and no new lesson is made
+>   while 7 or more are unfinished.
+> - Management lessons carry an "educational, not legal/HR/tax/financial advice" notice and can use fictional scenarios.
+
 ## 1. What it is, and who it is for
 
 MLE-Sprint is a private, single-learner web app (self-hosted, used on desktop and phone) that teaches two subjects in

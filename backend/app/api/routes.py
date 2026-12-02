@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.api import queries
 from app.api.deps import Cfg, Conn, Pool, QueueUnavailable, get_enqueue, get_llm, require_token
-from app.api.schemas import (AnswersIn, MemoIn, MemoOut, NextOut, BitcoinPulseOut, BetAdviceOut, BetCheckIn, BetCheckOut, BetIn, BetOverviewOut, BitcoinLatestOut, CompletionOut, ExamOut, ExamResultOut, ExamStartIn, NotesIn, NotesOut, FeedPage,
+from app.api.schemas import (AuditItemOut, AuditReviewIn, AnswersIn, MemoIn, MemoOut, NextOut, BitcoinPulseOut, BetAdviceOut, BetCheckIn, BetCheckOut, BetIn, BetOverviewOut, BitcoinLatestOut, CompletionOut, ExamOut, ExamResultOut, ExamStartIn, NotesIn, NotesOut, FeedPage,
                              ProgressOut, QueueOut, QuizOut, SkillOut, SubmissionIn, SubmissionOut, TaskDetailOut, TodayOut)
 from app.bitcoin import advisor, live
 from app.curriculum import levels
@@ -395,3 +395,32 @@ async def bitcoin_bet_advise(body: BetIn, cfg: Cfg):
 async def bitcoin_bet_check(body: BetCheckIn, cfg: Cfg):
     """Before settlement: sell the open position at the current price, or keep holding? Nothing is stored."""
     return await _advisor(advisor.check, cfg, sell_price=body.sell_price, paid_price=body.paid_price)
+
+
+
+# ---------------------------------------------------------------------------- content audit (Phase 0)
+@router.get("/audit/queue", response_model=list[AuditItemOut])
+async def audit_queue(seed: int = 0):
+    """The sampled human review queue (REFACTOR_PLAN 5.3), minus items already reviewed by a person."""
+    from app.curriculum import audit
+    return await run_in_threadpool(audit.queue, seed)
+
+
+@router.get("/audit/item/{artifact_type}/{artifact_id}")
+async def audit_item(artifact_type: str, artifact_id: str):
+    from app.curriculum import audit
+    try:
+        out = await run_in_threadpool(audit.item_content, artifact_type, artifact_id)
+    except (psycopg.errors.InvalidTextRepresentation, IndexError, ValueError):
+        out = None
+    if not out:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item")
+    return out
+
+
+@router.post("/audit/reviews")
+async def audit_review(body: AuditReviewIn):
+    """Record a person's verdict (R1 learner / R2 outside reviewer). Updates the lesson's review status."""
+    from app.curriculum import audit
+    return await run_in_threadpool(audit.record, body.artifact_type, body.artifact_id, reviewer=body.reviewer, role=body.role,
+                                   verdict=body.verdict, checklist=body.checklist, notes=body.notes, minutes=body.minutes)
