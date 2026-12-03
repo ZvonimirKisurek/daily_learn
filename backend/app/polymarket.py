@@ -134,6 +134,23 @@ def get_book(client: httpx.Client, token: str) -> tuple[float | None, float | No
     return best_prices(_get_json(client, f"{CLOB}/book", token_id=token))
 
 
+DEPTH_CENTS = 0.03  # resting size counted within 3 cents of the best price on each side
+
+
+def book_depth(book: dict, within: float = DEPTH_CENTS) -> dict:
+    """Best bid/ask plus the shares resting near them: {"bid", "ask", "bid_sz", "ask_sz"}. More size waiting to buy
+    than to sell near the top of the book is pressure the mid price does not show yet (order-book imbalance)."""
+    bid, ask = best_prices(book)
+    bid_sz = sum(float(b["size"]) for b in book.get("bids") or [] if bid is not None and float(b["price"]) >= bid - within - 1e-9)
+    ask_sz = sum(float(a["size"]) for a in book.get("asks") or [] if ask is not None and float(a["price"]) <= ask + within + 1e-9)
+    return {"bid": bid, "ask": ask, "bid_sz": round(bid_sz, 2), "ask_sz": round(ask_sz, 2)}
+
+
+def get_book_depth(client: httpx.Client, token: str) -> dict:
+    """One request: the best prices and the size near them (same /book call as get_book)."""
+    return book_depth(_get_json(client, f"{CLOB}/book", token_id=token))
+
+
 def price_history(client: httpx.Client, token: str, start: int, end: int) -> list[tuple[int, float]]:
     """Minute-level trade prices of one outcome token, [(unix seconds, price)]. Works for past, resolved markets too."""
     data = _get_json(client, f"{CLOB}/prices-history", market=token, startTs=start, endTs=end, fidelity=1)

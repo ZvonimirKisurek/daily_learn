@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 
 import httpx
+import numpy as np
+from psycopg.errors import UndefinedColumn
 from psycopg.types.json import Jsonb
 
 from app import polymarket as pm
@@ -146,6 +148,14 @@ class Live:
         self._agent_seen: set = set()  # (agent, slug, side) already signalled: spares the database a write per tick
         self._db_basis: list[float] = []
         self._t_db_basis = self._t_warn_feed = self._t_warn_price = 0.0
+        # the edge study (app/updown/edge.py): perp quotes, each window's recent ticks, the newest edge model
+        from app.updown import venues
+        self.perp = venues.Perp()
+        self._perp_now: dict = {}
+        self.ticks: dict[str, list[dict]] = {}
+        self.edge: dict | None = None
+        self._t_edge = 0.0
+        self._micro_col = True  # False once we know migration 22 (snapshots.micro) is not applied yet
 
     # -- slow-changing inputs
     def refresh(self, now: float) -> None:
@@ -162,6 +172,15 @@ class Live:
                 ch = None
             self.champ = ch
             self._t_model = now
+        if now - self._t_edge >= 300:
+            self._t_edge = now
+            try:
+                from app.updown import edge
+                e = edge.latest()
+                self.edge = e if e is not None and edge.usable(e["params"]) else None
+            except Exception:  # noqa: BLE001 - the edge model is optional
+                log.exception("updown: could not load the edge model")
+                self.edge = None
         if now - self._t_regime >= 3600:
             self.regime = md.load_regime()
             self._t_regime = now
@@ -234,6 +253,7 @@ class Live:
         live = self.feed.latest(now) if self.feed else None
         spot = live if live is not None else cdl.spot(self.http)
         out = []
+        self._perp_now = self.perp.quote(self.http, now) if self.http is not None and self.s.updown_perp_feed else {}
         if self.feed and live is None and now - self._t_warn_feed >= 300:
             self._t_warn_feed = now
             log.warning("updown: the Chainlink feed has no fresh price (connected=%s); using Coinbase + the measured gap", self.feed.connected)
@@ -259,8 +279,10 @@ class Live:
     def observe(self, w: dict, price: float | None, now: float, price_source: str = "chainlink") -> dict:
         """`price`: BTC on the settlement basis (Chainlink, or Coinbase + basis); None until the price to beat is known."""
         u: pm.UpDown = w["u"]
-        up_bid, up_ask = pm.get_book(self.http, u.up_token)
-        down_bid, down_ask = pm.get_book(self.http, u.down_token)
+        ub, db = pm.get_book_depth(self.http, u.up_token), pm.get_book_depth(self.http, u.down_token)
+        up_bid, up_ask, down_bid, down_ask = ub["bid"], ub["ask"], db["bid"], db["ask"]
+        micro = {"up_bid": up_bid, "down_bid": down_bid, "up_bid_sz": ub["bid_sz"], "up_ask_sz": ub["ask_sz"],
+                 "down_bid_sz": db["bid_sz"], "down_ask_sz": db["ask_sz"], **self._perp_now}
         up_price = (up_bid + up_ask) / 2 if up_bid is not None and up_ask is not None else (u.up_price or 0.5)
         snap = {"slug": w["slug"], "minutes": w["minutes"], "btc": price and round(price, 2), "price_source": price_source,
                 "price_to_beat": w["k"], "k_source": w["k_source"], "up_price": round(up_price, 4), "up_ask": up_ask, "down_ask": down_ask,
@@ -272,10 +294,10 @@ class Live:
             x, _ = ft.build(at=now, start=w["start"], end=w["end"], minutes=w["minutes"], price=price, price_to_beat=w["k"],
                             p_market=up_price, candles=self.series, regime=self.regime)
             snap["p_model"] = round(float(md.predict(self.champ["params"], x)[0]), 4)
-        with get_pool().connection() as conn:
-            conn.execute("""insert into updown_snapshots (slug, at, btc, up_price, up_ask, down_ask, source, p_model, model_version)
-                            values (%s,%s,%s,%s,%s,%s,'live',%s,%s) on conflict (slug, at) do nothing""",
-                         (w["slug"], _utc(now), snap["btc"], up_price, up_ask, down_ask, snap["p_model"], self.champ["version"] if self.champ else None))
+        snap["p_edge"] = self.edge_tick(w, price, now, up_price, up_ask, down_ask, micro)
+        if snap["p_edge"] is not None:
+            micro["p_edge"] = snap["p_edge"]
+        self.save_snapshot(w["slug"], now, snap["btc"], up_price, up_ask, down_ask, snap["p_model"], micro)
         up_cost = md.side_cost(up_ask, u.fee_rate, u.fee_exponent)
         down_cost = md.side_cost(down_ask, u.fee_rate, u.fee_exponent)
         try:
@@ -285,11 +307,51 @@ class Live:
                                             model_version=self.champ["version"] if self.champ else None, seen=self._agent_seen)
         except Exception:  # noqa: BLE001 - migration 20 not applied yet; the agents must never stop the loop
             log.exception("shadow agents failed")
+        if snap["p_edge"] is not None:
+            try:
+                from app.updown import agents
+                snap["agents"] = (snap.get("agents") or []) + agents.on_tick(
+                    self.s, slug=w["slug"], minutes=w["minutes"], secs_left=w["end"] - now, p_up=snap["p_edge"], up_cost=up_cost,
+                    down_cost=down_cost, now=now, model_version=self.edge["version"], seen=self._agent_seen, profiles=(agents.EDGE,))
+            except Exception:  # noqa: BLE001 - migration 22 not applied yet (agent 'edge' not allowed); never stop the loop
+                log.exception("edge shadow agent failed")
         if snap["p_model"] is not None:
             sig = md.signal(snap["p_model"], up_cost, down_cost, w["end"] - now, self.s)
             if sig:
                 snap["signal"] = self.fire(w, snap, sig, up_cost, down_cost)
         return snap
+
+    def edge_tick(self, w: dict, price: float, now: float, up_price: float, up_ask, down_ask, micro: dict) -> float | None:
+        """Add this tick to the window's short history and, if an edge model is loaded, its P(Up)."""
+        if self.series is None or not w["k"]:
+            return None
+        from app.updown import edge
+        t = edge.tick_row(at=now, secs_left=w["end"] - now, p_mkt=up_price, btc=price, price_to_beat=w["k"], sig=ft.sigma_1m(self.series, now),
+                          sig15=ft.sigma_1m(self.series, now, n=15), up_ask=up_ask, down_ask=down_ask, micro=micro)
+        h = self.ticks.setdefault(w["slug"], [])
+        h.append(t)
+        del h[:-40]  # ~7 minutes at 10 s: enough for the 30 s lookback and the perp premium average
+        self.ticks = {k: v for k, v in self.ticks.items() if k in self.windows}
+        if not self.edge or up_ask is None or down_ask is None:
+            return None
+        return round(float(edge.predict(self.edge["params"], edge.features(h), np.array([up_price]))[0]), 4)
+
+    def save_snapshot(self, slug: str, now: float, btc, up_price, up_ask, down_ask, p_model, micro: dict) -> None:
+        version = self.champ["version"] if self.champ else None
+        if self._micro_col:
+            try:
+                with get_pool().connection() as conn:
+                    conn.execute("""insert into updown_snapshots (slug, at, btc, up_price, up_ask, down_ask, source, p_model, model_version, micro)
+                                    values (%s,%s,%s,%s,%s,%s,'live',%s,%s,%s) on conflict (slug, at) do nothing""",
+                                 (slug, _utc(now), btc, up_price, up_ask, down_ask, p_model, version, Jsonb(micro)))
+                return
+            except UndefinedColumn:
+                self._micro_col = False
+                log.warning("updown: snapshots.micro is missing (apply migration 22); order-book and perp data are not recorded")
+        with get_pool().connection() as conn:
+            conn.execute("""insert into updown_snapshots (slug, at, btc, up_price, up_ask, down_ask, source, p_model, model_version)
+                            values (%s,%s,%s,%s,%s,%s,'live',%s,%s) on conflict (slug, at) do nothing""",
+                         (slug, _utc(now), btc, up_price, up_ask, down_ask, p_model, version))
 
     def fire(self, w: dict, snap: dict, sig: tuple[str, float, float], up_cost: float | None, down_cost: float | None) -> dict | None:
         side, p_side, cost = sig

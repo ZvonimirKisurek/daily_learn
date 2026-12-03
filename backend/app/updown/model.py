@@ -283,7 +283,7 @@ def train(settings: Settings | None = None, *, min_windows: int = 60) -> dict:
             conn.execute("update updown_models set is_champion = false where is_champion")
         conn.execute("insert into updown_models (version, kind, params, metrics, is_champion) values (%s, %s, %s, %s, %s)",
                      (version, kind, _json(params), _json(metrics), promote))
-        conn.execute("""delete from updown_models where not is_champion and version not in
+        conn.execute("""delete from updown_models where not is_champion and kind <> 'edge' and version not in
                         (select version from updown_models order by created_at desc limit 30)""")
     log.info("updown model %s: log loss %.4f (market %.4f), backtest %s, promoted=%s proven=%s", version, sc["log_loss"],
              base["market"]["log_loss"], bt, promote, proven)

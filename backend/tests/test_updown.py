@@ -25,6 +25,10 @@ def load(name):
     return json.loads((DATA / name).read_text())
 
 
+def book(bid, ask, bid_sz=100.0, ask_sz=100.0):
+    return {"bid": bid, "ask": ask, "bid_sz": bid_sz, "ask_sz": ask_sz}
+
+
 # ------------------------------------------------------------------ Polymarket, against real (trimmed) responses
 def test_updown_markets_parse_including_fees_and_results():
     open15 = pm.parse_updown(load("updown_15m_open.json")[0])
@@ -215,7 +219,7 @@ def test_live_tick_signal_placed_bet_resolution_and_the_vault(ud_db, monkeypatch
     resolved: set[str] = set()
     monkeypatch.setattr(pm, "get_events", lambda http, slugs: [event(int(sl.split("-")[2][:-1]), int(sl.split("-")[3]),
                                                                       closed=sl in resolved, outcome="up" if sl in resolved else None) for sl in slugs])
-    monkeypatch.setattr(pm, "get_book", lambda http, token: (0.88, 0.89) if token.startswith("up") else (0.10, 0.11))
+    monkeypatch.setattr(pm, "get_book_depth", lambda http, token: book(0.88, 0.89) if token.startswith("up") else book(0.10, 0.11))
     monkeypatch.setattr(cdl, "spot", lambda http: 60_000.0)
     monkeypatch.setattr(cdl, "sync", lambda http, a, b: 0)
     sent = []
@@ -384,7 +388,7 @@ def test_live_loop_prefers_the_chainlink_feed(ud_db, monkeypatch):
             out.append(ev)
         return out
     monkeypatch.setattr(pm, "get_events", events)
-    monkeypatch.setattr(pm, "get_book", lambda http, token: (0.5, 0.51))
+    monkeypatch.setattr(pm, "get_book_depth", lambda http, token: book(0.5, 0.51))
     monkeypatch.setattr(cdl, "sync", lambda http, a, b: 0)
     monkeypatch.setattr(cdl, "spot", lambda http: pytest.fail("Coinbase must not be needed while the feed is live"))
     snaps = {x["minutes"]: x for x in live.Live(S, http=None, feed=feed).tick(now)}
@@ -743,7 +747,7 @@ def test_a_dead_feed_and_a_late_official_number_still_give_predictions(ud_db, mo
         return e
 
     monkeypatch.setattr(pm, "get_events", lambda http, slugs: [event(sl) for sl in slugs])
-    monkeypatch.setattr(pm, "get_book", lambda http, token: (0.49, 0.51))
+    monkeypatch.setattr(pm, "get_book_depth", lambda http, token: book(0.49, 0.51))
     monkeypatch.setattr(cdl, "spot", lambda http: 60_000.0)
     monkeypatch.setattr(cdl, "sync", lambda http, a, b: 0)
     lp = live.Live(S, http=None, feed=None)                                  # no Chainlink feed at all

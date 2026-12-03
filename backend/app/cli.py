@@ -103,6 +103,13 @@ def _updown(args) -> int:
         if args.json:
             print(json.dumps(r, indent=2, default=str))
         return 0
+    if args.cmd == "updown-research":
+        from app.updown import edge
+        r = edge.research(s, days=args.days, save=args.save)
+        print(edge.report_text(r))
+        if args.json:
+            print(json.dumps(r, indent=2, default=str))
+        return 0
     if args.cmd == "updown-daily":
         with pm.client(s) as http:
             print(daily.text(s, daily.refresh(s, http)))
@@ -205,6 +212,10 @@ def main() -> int:
     ag = sub.add_parser("updown-agents", help="the three shadow agents (pessimistic / realistic / optimistic) side by side")
     ag.add_argument("--days", type=float, default=7, help="how far back (default 7 days)")
     ag.add_argument("--json", action="store_true", help="also print every bucket as JSON")
+    rs = sub.add_parser("updown-research", help="look for an edge over the market on live real-ask rows only (walk-forward, selective bets)")
+    rs.add_argument("--days", type=float, default=30, help="how far back (default 30 days)")
+    rs.add_argument("--save", action="store_true", help="also save the best residual model for the shadow agent 'edge'")
+    rs.add_argument("--json", action="store_true", help="also print the full report as JSON")
     sub.add_parser("updown-daily", help="print today's daily plan (the morning message) without sending it")
     tg = sub.add_parser("telegram-test", help="send a test message to your Telegram chat")
     tg.add_argument("--text", default="Test from MLE-Sprint: the assistant can reach you.")

@@ -117,6 +117,13 @@ def updown_train_task() -> dict:
     r = model.train()
     if r.get("status") == "trained":
         review.maybe_review()
+    try:  # the edge study: residual model on live real-ask rows only, used by the shadow agent "edge" (app/updown/edge.py)
+        from app.updown import edge
+        from app.config import get_settings
+        e = edge.research(days=get_settings().updown_train_days, save=True)
+        log.info("updown edge study: %s", e.get("verdict") or e.get("note"))
+    except Exception:  # noqa: BLE001 - optional; never blocks the main training
+        log.exception("updown edge study failed")
     live.prune()
     return {k: r.get(k) for k in ("status", "version", "kind", "promoted", "proven", "note")}
 

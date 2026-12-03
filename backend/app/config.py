@@ -178,6 +178,7 @@ class Settings(BaseSettings):
     updown_min_bet: float = 1.0  # the smallest bet you place (USD)
     updown_trust_min_bets: int = 20  # a model is "proven" once its backtest has at least this many bets...
     updown_train_days: int = 30  # ...on a validation slice taken from this much history
+    updown_perp_feed: bool = True  # also read the BTC perp (Binance, else Bybit) each tick for the edge study (app/updown/edge.py)
     updown_daily_hour: int = 9  # the morning message, in bitcoin_bet_timezone
     autotrade_mode: Literal["off", "shadow"] = "shadow"  # shadow = record the trades it would place; no money moves
     autotrade_max_bet: float = 2.0  # no single (shadow) trade above this, USD

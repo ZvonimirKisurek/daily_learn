@@ -46,7 +46,12 @@ PROFILES = (
     Profile("realistic", 0.90, 0.03, 45, 20, 0.01, "the alert rule, filled 20 s late and 1c worse (by hand)"),
     Profile("optimistic", 0.85, 0.02, 30, 0, 0.0, ">= 85% calls, filled instantly at the best ask"),
 )
-BY_NAME = {p.name: p for p in PROFILES}
+# A fourth agent with its own model (app/updown/edge.py): the market's price corrected by what the crowd may price
+# slowly. No confidence threshold: it bets on either side, at any price, only where it disagrees with the price by >= 5
+# points after the fee, filled one tick (10 s) later and 1 cent worse. Needs migration 22.
+EDGE = Profile("edge", 0.0, 0.05, 30, 10, 0.01, "edge model, bets only where it disagrees with the price by 5+ pts, 10 s late, 1c worse")
+ALL = PROFILES + (EDGE,)
+BY_NAME = {p.name: p for p in ALL}
 MAX_PRICE = 0.99  # at this price a win pays nothing
 
 
@@ -55,8 +60,10 @@ def _utc(ts: float) -> datetime:
 
 
 def on_tick(s: Settings, *, slug: str, minutes: int, secs_left: float, p_up: float | None, up_cost: float | None,
-            down_cost: float | None, now: float, model_version: str | None, seen: set | None = None) -> list[dict]:
-    """New signals for each agent, then fills of orders whose delay has passed. Returns what happened (for logs/tests)."""
+            down_cost: float | None, now: float, model_version: str | None, seen: set | None = None,
+            profiles: tuple[Profile, ...] = PROFILES) -> list[dict]:
+    """New signals for each agent, then fills of orders whose delay has passed. Returns what happened (for logs/tests).
+    `profiles` = which agents read this `p_up` (the edge agent is called separately with its own model's P(Up))."""
     from app.updown import model as md
 
     if not s.shadow_agents:
@@ -66,7 +73,7 @@ def on_tick(s: Settings, *, slug: str, minutes: int, secs_left: float, p_up: flo
     cost = {"up": up_cost, "down": down_cost}
     with get_pool().connection() as conn:
         if p_up is not None:
-            for pr in PROFILES:
+            for pr in profiles:
                 sig = md.signal(p_up, up_cost, down_cost, secs_left, s, prob=pr.min_prob, edge=pr.min_edge, min_secs=pr.min_secs)
                 if not sig or (pr.name, slug, sig[0]) in seen:
                     continue
@@ -136,7 +143,7 @@ def report(days: float = 7) -> dict:
         rows = conn.execute("""select agent, status, stake, price, pnl, p_model, secs_left, minutes, signal_price from agent_trades
                                where created_at >= %s""", (since,)).fetchall()
     out = {"days": days, "agents": {}}
-    for pr in PROFILES:
+    for pr in ALL:
         mine = [r for r in rows if r["agent"] == pr.name]
         a = _stats(mine) | {"signals": len(mine), "missed": sum(r["status"] == "missed" for r in mine),
                             "open": sum(r["status"] in ("open", "pending") for r in mine), "about": pr.about}
