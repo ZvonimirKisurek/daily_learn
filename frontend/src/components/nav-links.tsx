@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bitcoin, BrainCircuit, CalendarCheck2, CalendarDays, Gauge, Newspaper, Route, Sigma } from "lucide-react";
+import { Bitcoin, BrainCircuit, CalendarCheck2, CalendarDays, Code2, Gauge, Newspaper, Route, Sigma } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-// `mobile: false` = top bar only. On phones, Math and Retro are reached from the dashboard's mastery tiles, so the
+// `mobile: false` = top bar only. On phones, Katas, Math and Retro are reached from the dashboard's mastery tiles, so the
 // bottom bar stays at six thumb-sized tabs.
 const LINKS = [
   { href: "/", label: "Command Center", short: "Today", icon: Gauge, mobile: true },
   { href: "/path", label: "Learning Path", short: "Path", icon: Route, mobile: true },
   { href: "/review", label: "Review", short: "Review", icon: BrainCircuit, mobile: true },
+  { href: "/katas", label: "Code katas", short: "Katas", icon: Code2, mobile: false },
   { href: "/math", label: "Math", short: "Math", icon: Sigma, mobile: false },
   { href: "/retro", label: "Retro", short: "Retro", icon: CalendarCheck2, mobile: false },
   { href: "/feed", label: "Intelligence Feed", short: "Feed", icon: Newspaper, mobile: true },

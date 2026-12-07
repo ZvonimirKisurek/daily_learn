@@ -1,0 +1,31 @@
+id: cosine-search
+level: 5
+topic: 1
+title: "Dot products and cosine similarity: a mini semantic search"
+minutes: 25
+difficulty: 2
+requires: [numpy]
+why: |
+  This is the heart of every RAG system and vector database: documents and the question become vectors (embeddings),
+  and the documents whose vectors point in the most similar direction are retrieved. You will build the retrieval step
+  in about ten lines, and later levels replace the brute-force search with an index such as HNSW.
+bridge: |
+  - `a @ b` is the dot product of two 1-D arrays; `Q @ D.T` multiplies matrices, giving every query-document pair at once.
+  - `np.linalg.norm(X, axis=1, keepdims=True)` gives each row's length as a column `(n, 1)`, so `X / norms` normalises rows.
+  - `np.argsort(-scores)` returns the indices that sort scores from high to low, like
+    `indices.sortedByDescending { scores[it] }`. Use `kind="stable"` so ties keep the lower index first.
+  - Raise `ValueError` like you would throw `IllegalArgumentException` in Kotlin.
+task: |
+  Write the module `similarity.py`.
+
+  1. `cosine(a, b)` returns the cosine similarity `a·b / (|a| |b|)` of two 1-D vectors as a Python float. Raise
+     `ValueError` if the shapes differ or either vector has length 0 (all zeros).
+  2. `normalize_rows(X)` returns `X` with every row scaled to length 1 (rows of all zeros stay all zeros).
+  3. `cosine_matrix(Q, D)` returns the `(q, d)` matrix of cosine similarities between every row of `Q` and every row of
+     `D`, using one matrix product (no Python loops).
+  4. `top_k(query, docs, k)` returns the indices of the `k` rows of `docs` most similar to the 1-D `query`, most similar
+     first, ties broken by the lower index, as a list of Python ints.
+hints:
+  - "`float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b)))`; check `a.shape != b.shape` and zero norms before dividing."
+  - "In normalize_rows, divide by `np.where(norms == 0, 1.0, norms)` so zero rows stay zero instead of becoming nan."
+  - "cosine_matrix is `normalize_rows(Q) @ normalize_rows(D).T`. For top_k, take `cosine_matrix(query[None, :], docs)[0]`, then `np.argsort(-scores, kind=\"stable\")[:k]`."

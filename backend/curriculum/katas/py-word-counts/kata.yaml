@@ -1,0 +1,35 @@
+id: py-word-counts
+level: 4
+topic: 0
+title: "Word counts and a tiny tokenizer"
+minutes: 20
+difficulty: 1
+requires: []
+why: |
+  Every language model starts by turning text into integer ids. Before you touch an LLM API, you should be able to
+  clean text, count tokens and build a vocabulary with plain Python lists and dicts, because data preparation is most
+  of the work in real AI projects.
+bridge: |
+  - Kotlin `text.lowercase()` / Swift `text.lowercased()` is Python `text.lower()`.
+  - Kotlin `words.groupingBy { it }.eachCount()` is Python `collections.Counter(words)`.
+  - Kotlin `sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })` is
+    `sorted(items, key=lambda kv: (-kv[1], kv[0]))`: the key returns a tuple, and tuples compare element by element.
+  - `{w: i for i, w in enumerate(words)}` is a dict comprehension, like `words.withIndex().associate { it.value to it.index }`.
+  - `dict.get(key, default)` is Kotlin's `map.getOrDefault(key, default)` / Swift's `dict[key, default: d]`.
+task: |
+  Write the module `word_counts.py` with four functions.
+
+  1. `tokenize(text)` returns the list of lower-case words in `text`. A word is a run of the letters `a-z`
+     (after lower-casing); everything else (digits, punctuation, spaces) separates words.
+     `tokenize("Hello, hello world!")` is `["hello", "hello", "world"]`.
+  2. `top_words(text, k, stopwords=frozenset())` returns the `k` most frequent words as `(word, count)` tuples, most
+     frequent first. Ties are broken alphabetically. Words in `stopwords` are ignored.
+  3. `build_vocab(texts)` takes a list of texts and returns a dict `word -> id`. Ids start at **1** and are given in
+     order of first appearance across the texts. (Id 0 is reserved for unknown words.)
+  4. `encode(text, vocab)` returns the list of ids for the words of `text`, using 0 for a word not in `vocab`.
+
+  Use only the standard library (`re`, `collections`).
+hints:
+  - "`re.findall(r\"[a-z]+\", text.lower())` returns every run of letters as a list."
+  - "`collections.Counter(words).items()` gives (word, count) pairs; sort them with `key=lambda kv: (-kv[1], kv[0])` and slice `[:k]`."
+  - "For build_vocab, loop over every word of every text and only add a word when `word not in vocab`, with id `len(vocab) + 1`."

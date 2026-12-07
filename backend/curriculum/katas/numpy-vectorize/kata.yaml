@@ -1,0 +1,35 @@
+id: numpy-vectorize
+level: 4
+topic: 1
+title: "NumPy without loops: scaling and distances"
+minutes: 25
+difficulty: 1
+requires: [numpy]
+why: |
+  Models are fed matrices: one row per example, one column per feature. Scaling features so they are comparable and
+  computing distances between many points are daily work (k-nearest neighbours, clustering, embedding search). A Python
+  loop over a million rows takes seconds; the same NumPy expression takes milliseconds, because the loop runs in C.
+bridge: |
+  - A NumPy array is like a Kotlin `DoubleArray` / Swift `[Double]` that also knows its shape: `X.shape == (rows, cols)`.
+  - Arithmetic is element-wise: `X - 1` subtracts 1 from every entry, like `x.map { it - 1 }` but with no loop in your code.
+  - `axis=0` means "collapse the rows": `X.mean(axis=0)` is one mean per column (shape `(cols,)`).
+  - Broadcasting: an array of shape `(n, d)` minus one of shape `(d,)` subtracts the row from every row. Shapes
+    `(n, 1, d)` and `(1, m, d)` broadcast to `(n, m, d)`: every pair, with no nested loops.
+  - Like Kotlin's immutable collections, a good NumPy function returns a new array and does not modify its input.
+task: |
+  Write the module `standardize.py` with three functions. **No `for` or `while` loops in the module**: one test reads
+  your source code and checks.
+
+  1. `standardize(X)`: for a 2-D array `X` of shape `(n, d)`, return a new float array where each column has mean 0 and
+     standard deviation 1 (population std, NumPy's default `ddof=0`). A column whose std is 0 (all values equal)
+     becomes all zeros, never `nan`.
+  2. `clip_outliers(X, z=3.0)`: return a new array where every value is clipped into
+     `[mean - z * std, mean + z * std]` of its own column.
+  3. `pairwise_sq_distances(A, B)`: for `A` of shape `(n, d)` and `B` of shape `(m, d)`, return the `(n, m)` array
+     whose entry `[i, j]` is the squared Euclidean distance between `A[i]` and `B[j]`.
+
+  None of the functions may change its input arrays.
+hints:
+  - "`mu = X.mean(axis=0)` and `sd = X.std(axis=0)` each have shape (d,), so `X - mu` broadcasts over the rows."
+  - "To avoid dividing by zero, replace zero stds first: `np.where(sd == 0, 1.0, sd)`. A constant column minus its mean is already 0."
+  - "For distances, `diff = A[:, None, :] - B[None, :, :]` has shape (n, m, d); square it and sum over the last axis. `np.clip(X, lo, hi)` accepts arrays for lo and hi."

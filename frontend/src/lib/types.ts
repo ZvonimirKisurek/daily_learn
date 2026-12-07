@@ -339,3 +339,20 @@ export interface AuditReviewInput {
   artifact_type: AuditType; artifact_id: string; reviewer: string; role: "R1" | "R2";
   verdict: "approve" | "fix" | "reject" | "flag"; checklist: Record<string, boolean>; notes: string | null; minutes: number | null;
 }
+
+/** Code katas: hand-written coding exercises graded only by their pytest suite (backend/curriculum/katas). */
+export interface KataProgress { attempts: number; passed: boolean; passed_at: string | null; solution_revealed: boolean; last_report: TestReport | null }
+export interface TestReport { expected: number; passed: number; failed: string[]; missing: string[]; all_passed: boolean; results: Record<string, string>; summary_line: string | null }
+export interface KataSummary { id: string; title: string; level: number; topic: string; minutes: number; difficulty: number; requires: string[]; progress: KataProgress }
+export interface KataLevel { level: number; title: string; skill: string; katas: KataSummary[] }
+export interface KataList { current_level: number | null; tracking: boolean; levels: KataLevel[] }
+export interface KataFile { path: string; content: string }
+export interface KataDetail extends KataSummary {
+  level_title: string; skill: string; why: string; bridge: string; task: string; hints: string[]; starter: KataFile; tests: KataFile;
+  test_names: string[]; install_command: string; run_command: string; solution: KataFile | null; tracking: boolean;
+  prev_id: string | null; next_id: string | null;
+}
+export interface KataSubmitResult {
+  passed: boolean; first_pass: boolean; report: TestReport; summary: string; progress: KataProgress; solution: KataFile | null;
+  skill: { slug: string; level: number; delta: number } | null;
+}

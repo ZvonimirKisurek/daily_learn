@@ -1,0 +1,32 @@
+id: linreg-gradient-descent
+level: 6
+topic: 2
+title: "Linear regression from scratch with gradient descent"
+minutes: 30
+difficulty: 2
+requires: [numpy]
+why: |
+  This is the training loop of every neural network in miniature: predict, measure the loss, compute the gradient,
+  take a step, repeat. Once you have written it by hand for a line, PyTorch's `loss.backward()` and `optimizer.step()`
+  are just the same four lines with automatic gradients.
+bridge: |
+  - `X @ w + b` predicts for all rows at once: `X` is `(n, d)`, `w` is `(d,)`, `b` is a float, the result is `(n,)`.
+  - The MSE gradients are `dw = (2/n) * X.T @ (yhat - y)` and `db = (2/n) * sum(yhat - y)`: matrix maths replaces
+    the per-example loop you would write in Kotlin.
+  - Returning several values: `return w, b, history` returns a tuple, unpacked with `w, b, history = fit_gd(...)`,
+    like a Kotlin `Triple` with destructuring.
+task: |
+  Write the module `linreg.py` for the model `yhat = X @ w + b`.
+
+  1. `predict(X, w, b)` returns the predictions for every row of `X`.
+  2. `mse(y, yhat)` returns the mean squared error as a Python float.
+  3. `gradients(X, y, w, b)` returns `(dw, db)`, the gradient of the MSE with respect to `w` (an array of shape `(d,)`)
+     and `b` (a float).
+  4. `fit_gd(X, y, lr=0.1, epochs=500)` starts from `w = 0` and `b = 0`, does `epochs` full-batch gradient descent steps
+     and returns `(w, b, history)`, where `history` is the list of the MSE before each step (`epochs` floats).
+  5. `fit_closed_form(X, y)` returns `(w, b)` from the exact least-squares solution, using `np.linalg.lstsq` on `X` with
+     a column of ones appended. Gradient descent should land very close to it.
+hints:
+  - "`err = predict(X, w, b) - y`; then `dw = 2 * X.T @ err / len(y)` and `db = 2 * err.mean()`."
+  - "In fit_gd: `w = np.zeros(X.shape[1])`, `b = 0.0`; in each epoch append `mse(y, predict(X, w, b))`, then step `w -= lr * dw` and `b -= lr * db`."
+  - "Closed form: `A = np.column_stack([X, np.ones(len(X))])`; `coef = np.linalg.lstsq(A, y, rcond=None)[0]`; `w, b = coef[:-1], coef[-1]`."

@@ -39,7 +39,7 @@ def db(pg_uri):
         appdb._pool = None
     with psycopg.connect(pg_uri, autocommit=True) as conn:
         conn.execute("truncate articles, sources, ingestion_runs, weekly_themes, daily_briefings, skill_history, llm_usage, review_cards, weekly_retros, math_attempts cascade")
-        conn.execute("truncate exams, xp_events, level_completions, level_embeddings, pipeline_events, content_reviews, assistant_state cascade")
+        conn.execute("truncate exams, xp_events, level_completions, level_embeddings, pipeline_events, content_reviews, assistant_state, kata_progress cascade")
         conn.execute("update learner_progress set current_level = 1, placement_taken_at = null")
         conn.execute("update sources set track = 'ai'")
         conn.execute("update skills set level = 20, embedding = null")

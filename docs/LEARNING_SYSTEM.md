@@ -16,6 +16,12 @@ anti-hallucination design and the honesty of the measurements. Questions for rev
 > - **Reliability:** generation is retried at 07:30 and 10:30, failures alert the owner once, and no new lesson is made
 >   while 7 or more are unfinished.
 > - Management lessons carry an "educational, not legal/HR/tax/financial advice" notice and can use fictional scenarios.
+> - **Code katas (2026-12):** a library of hand-written coding exercises for the AI track at `/katas`
+>   (`backend/curriculum/katas`, see its README). Each has a task, a Kotlin/Swift bridge, 3 progressive hints, a starter
+>   file, a pytest suite and a solution. The repo's tests prove every solution passes and every starter fails. The
+>   learner runs the suite locally and pastes `pytest -v` output; code counts the passes. A first pass (without having
+>   opened the solution) moves the level's skill like a hands-on lab. Progress: migration 23 (`kata_progress`).
+>   First batch: 9 katas for levels 4-6 (Python/NumPy/pandas/matplotlib, vectors and stats, linear regression).
 
 ## 1. What it is, and who it is for
 

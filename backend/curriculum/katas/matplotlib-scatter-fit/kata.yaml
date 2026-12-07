@@ -1,0 +1,31 @@
+id: matplotlib-scatter-fit
+level: 4
+topic: 3
+title: "Plot the data and the trend line"
+minutes: 20
+difficulty: 1
+requires: [numpy, matplotlib]
+why: |
+  A plot is the fastest bug detector in ML: a wrong unit, an outlier or a leak is often obvious in a scatter plot and
+  invisible in a table. You will plot data, losses and predictions in every project, mostly in scripts that save PNGs
+  (on a server there is no screen), so this kata saves the figure to a file.
+bridge: |
+  - Use matplotlib's object API: `fig, ax = plt.subplots()` gives a figure (the canvas) and an axes (one chart), much
+    like a view and its drawing context. Call methods on `ax` (`ax.scatter`, `ax.plot`, `ax.set_xlabel`).
+  - `np.polyfit(x, y, 1)` returns `[slope, intercept]` of the least-squares line: the same line linear regression finds.
+  - `fig.savefig(path)` writes the PNG; `plt.close(fig)` frees it (in a long-running process, figures leak memory
+    like un-recycled bitmaps).
+task: |
+  Write the module `plots.py` with two functions.
+
+  1. `fit_line(x, y)` returns `(slope, intercept)` of the least-squares straight line through the points, as two
+     Python floats.
+  2. `scatter_with_fit(x, y, path, xlabel, ylabel, title)` draws the points as a scatter plot, draws the fitted line
+     over the range of `x` as one line, sets the axis labels and the title, saves the figure as a PNG to `path`, closes
+     it and returns the `Figure`.
+
+  At the top of the module call `matplotlib.use("Agg")` before importing `pyplot`, so it works without a screen.
+hints:
+  - "`slope, intercept = np.polyfit(x, y, 1)`; wrap each in `float(...)`."
+  - "`xs = np.array([min(x), max(x)])` is enough to draw a straight line: `ax.plot(xs, slope * xs + intercept)`."
+  - "`ax.set_xlabel(xlabel)`, `ax.set_ylabel(ylabel)`, `ax.set_title(title)`, then `fig.savefig(path)` and `plt.close(fig)`."

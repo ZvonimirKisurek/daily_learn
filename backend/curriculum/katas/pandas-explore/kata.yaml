@@ -1,0 +1,33 @@
+id: pandas-explore
+level: 4
+topic: 2
+title: "Load, clean and summarise a table with pandas"
+minutes: 25
+difficulty: 1
+requires: [pandas]
+why: |
+  Before any model, someone has to load the data, find the missing values, fix types and get a first summary. pandas is
+  the tool for that in every ML team, and "garbage in, garbage out" is decided here, not in the model.
+bridge: |
+  - A `DataFrame` is a table of named columns; each column is a `Series` (one typed array). Think of a list of data
+    classes stored column by column.
+  - `df[df["price"] > 0]` filters rows like Kotlin `filter { it.price > 0 }`; `df.dropna(subset=["price"])` drops rows
+    whose price is missing (`NaN`, pandas' null).
+  - `df.groupby("city").agg(...)` is Kotlin `groupBy { it.city }.mapValues { ... }` in one call.
+  - `df.assign(new_col=...)` returns a NEW DataFrame (like `copy(...)` on a data class) instead of changing `df`.
+task: |
+  Write the module `explore.py`. The data is a CSV of flat listings with the columns
+  `city,rooms,area_m2,price_eur`; some `rooms` and some `price_eur` cells are empty.
+
+  1. `load(csv_text)` reads the CSV text into a DataFrame, drops every row with a missing `price_eur`, fills a
+     missing `rooms` with the median of the known `rooms` (after dropping), and makes `rooms` an `int` column.
+     Return the rows with a fresh index `0..n-1`.
+  2. `add_price_per_m2(df)` returns a new DataFrame with an extra column `price_per_m2` = `price_eur / area_m2`,
+     rounded to 1 decimal. `df` itself must not get the column.
+  3. `city_summary(df)` (with `price_per_m2` already added) returns one row per city, indexed by `city`, with the
+     columns `listings` (count of rows), `median_price` (median of `price_eur`) and `mean_price_per_m2` (mean,
+     rounded to 1 decimal), sorted by `median_price`, highest first.
+hints:
+  - "`pd.read_csv(io.StringIO(csv_text))` reads CSV from a string. Then `df.dropna(subset=[\"price_eur\"])`."
+  - "`df[\"rooms\"].fillna(df[\"rooms\"].median()).astype(int)`, and `.reset_index(drop=True)` for the fresh index."
+  - "Named aggregation: `df.groupby(\"city\").agg(listings=(\"price_eur\", \"size\"), median_price=(\"price_eur\", \"median\"), ...)`, then `.sort_values(\"median_price\", ascending=False)`."

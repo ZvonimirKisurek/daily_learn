@@ -1,0 +1,30 @@
+id: numeric-gradient
+level: 5
+topic: 3
+title: "Derivatives by finite differences, and walking downhill"
+minutes: 25
+difficulty: 2
+requires: [numpy]
+why: |
+  Training a model is "follow the slope of the loss downhill". Frameworks compute exact gradients for you
+  (backpropagation), but engineers still check them numerically when they write a custom loss or layer: a "gradient
+  check" compares the analytic gradient with a finite-difference estimate like the one you write here.
+bridge: |
+  - Functions are values in Python just as in Kotlin/Swift: `f: Callable[[np.ndarray], float]` is `(DoubleArray) -> Double`.
+    `lambda v: (v ** 2).sum()` is `{ v -> v.sumOf { it * it } }`.
+  - `x.copy()` matters: NumPy arrays are mutable reference types, so changing `x[i]` in place would change the caller's
+    array, like mutating a shared `DoubleArray`.
+  - `np.zeros_like(x)` makes an array of zeros with the same shape and dtype.
+task: |
+  Write the module `gradients.py`.
+
+  1. `derivative(f, x, h=1e-5)` returns the central-difference estimate `(f(x + h) - f(x - h)) / (2h)` of the
+     derivative of a one-variable function at `x`.
+  2. `gradient(f, x, h=1e-5)` returns the vector of partial derivatives of a function of a 1-D array `x`: entry `i` is
+     the central difference when only `x[i]` is moved by `+h` and `-h`. It must not change `x`.
+  3. `descend(f, x0, lr=0.1, steps=100)` runs gradient descent from `x0`: `x <- x - lr * gradient(f, x)`, `steps` times.
+     Return the list of the points visited, starting with a copy of `x0` (so `steps + 1` arrays).
+hints:
+  - "For gradient, loop over `i in range(len(x))`: make `xp = x.astype(float)` (a copy), set `xp[i] += h`, make `xm` the same with `-= h`."
+  - "Entry i is `(f(xp) - f(xm)) / (2 * h)`; fill a `np.zeros_like(x, dtype=float)`."
+  - "descend: `path = [np.array(x0, dtype=float)]`, then repeat `path.append(path[-1] - lr * gradient(f, path[-1]))`."

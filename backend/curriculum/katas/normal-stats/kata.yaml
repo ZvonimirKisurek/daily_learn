@@ -1,0 +1,32 @@
+id: normal-stats
+level: 5
+topic: 2
+title: "Mean, spread and the normal distribution, by hand"
+minutes: 20
+difficulty: 1
+requires: [numpy]
+why: |
+  Averages and standard deviations are everywhere in ML: feature scaling, weight initialisation, batch normalisation,
+  error bars on a model's accuracy and the alert that fires when live data drifts away from training data. Writing them
+  once from the formulas makes the library calls (`np.std`, `ddof`) stop being magic.
+bridge: |
+  - `x.sum()`, `len(x)` and `np.sqrt` are all you need for mean and standard deviation; `(x - m) ** 2` squares every
+    element at once.
+  - `ddof` ("delta degrees of freedom") is the `n - 1` you may know from statistics: divide by `n - ddof`.
+  - A boolean expression on an array, `np.abs(z) <= k`, gives an array of `True`/`False`; its `.mean()` is the fraction
+    of `True`, like `count { ... } / size.toDouble()`.
+task: |
+  Write the module `stats.py`. Do **not** call `np.mean`, `np.std`, `np.var` or the `.mean()`/`.std()`/`.var()` methods
+  in `mean_std` (a test checks the result against NumPy, not your source, so this rule is on your honour).
+
+  1. `mean_std(x, ddof=0)` returns `(mean, std)` of a 1-D array as Python floats, where
+     `std = sqrt(sum((x - mean)^2) / (n - ddof))`.
+  2. `z_scores(x)` returns `(x - mean) / std` (population std, `ddof=0`).
+  3. `normal_pdf(x, mu=0.0, sigma=1.0)` returns the density of the normal distribution
+     `exp(-(x - mu)^2 / (2 sigma^2)) / (sigma * sqrt(2 pi))`, element-wise for an array `x`.
+  4. `fraction_within(x, k)` returns the fraction (a float from 0 to 1) of values whose z-score is within `[-k, k]`.
+     On normally distributed data this is about 0.68, 0.95 and 0.997 for k = 1, 2, 3: the 68-95-99.7 rule.
+hints:
+  - "`n = len(x)`; `m = x.sum() / n`; `var = ((x - m) ** 2).sum() / (n - ddof)`; `std = np.sqrt(var)`."
+  - "`np.exp`, `np.sqrt` and `np.pi` all work element-wise on arrays."
+  - "fraction_within: `float((np.abs(z_scores(x)) <= k).sum() / len(x))`."

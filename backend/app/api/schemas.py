@@ -866,3 +866,73 @@ class AuditReviewIn(BaseModel):
     checklist: dict[str, bool] = {}
     notes: str | None = Field(default=None, max_length=4000)
     minutes: int | None = Field(default=None, ge=0, le=600)
+
+
+# ------------------------------------------------------------------------------------------------ code katas
+class KataProgressOut(BaseModel):
+    attempts: int = 0
+    passed: bool = False
+    passed_at: datetime | None = None
+    solution_revealed: bool = False
+    last_report: dict | None = None
+
+
+class KataSummaryOut(BaseModel):
+    id: str
+    title: str
+    level: int
+    topic: str
+    minutes: int
+    difficulty: int
+    requires: list[str]
+    progress: KataProgressOut
+
+
+class KataLevelOut(BaseModel):
+    level: int
+    title: str
+    skill: str
+    katas: list[KataSummaryOut]
+
+
+class KataListOut(BaseModel):
+    current_level: int | None
+    tracking: bool  # False until migration 23 (kata_progress) is applied: progress is not saved
+    levels: list[KataLevelOut]
+
+
+class KataFileOut(BaseModel):
+    path: str
+    content: str
+
+
+class KataDetailOut(KataSummaryOut):
+    level_title: str
+    skill: str
+    why: str
+    bridge: str
+    task: str
+    hints: list[str]
+    starter: KataFileOut
+    tests: KataFileOut
+    test_names: list[str]
+    install_command: str
+    run_command: str
+    solution: KataFileOut | None  # only after a pass or an explicit reveal
+    tracking: bool
+    prev_id: str | None
+    next_id: str | None
+
+
+class KataSubmitIn(BaseModel):
+    test_output: str = Field(min_length=1, max_length=30_000)
+
+
+class KataSubmitOut(BaseModel):
+    passed: bool
+    first_pass: bool
+    report: dict
+    summary: str
+    progress: KataProgressOut
+    solution: KataFileOut | None
+    skill: dict | None

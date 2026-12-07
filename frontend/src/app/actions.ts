@@ -3,11 +3,11 @@
 import { refresh } from "next/cache";
 import {
   adviseBitcoinBet, answerMath, postAuditReview, ApiError, checkBitcoinBet, checkReview, completeTask, getReviewReference, getTask, gradeReview, pulseBitcoin,
-  putRetro, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
+  putRetro, revealKata, submitKata, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro,
+  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDetail, KataSubmitResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -258,6 +258,32 @@ export async function answerMathAction(day: string, idx: number, answer: string)
   try {
     const data = await answerMath(day, idx, answer.trim().slice(0, 60));
     refresh();  // the drill header and the dashboard tile re-render; each problem card keeps its own client state
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+const KATA_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** A pasted `pytest -v` run for a code kata: the backend counts the PASSED lines by test name. */
+export async function submitKataAction(id: string, testOutput: string): Promise<ActionResult<KataSubmitResult>> {
+  if (!KATA_ID.test(id) || id.length > 60) return { ok: false, error: "Invalid kata" };
+  if (!testOutput.trim()) return { ok: false, error: "Paste the pytest output first." };
+  try {
+    const data = await submitKata(id, testOutput.slice(0, 30_000));
+    refresh();
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+export async function revealKataAction(id: string): Promise<ActionResult<KataDetail>> {
+  if (!KATA_ID.test(id) || id.length > 60) return { ok: false, error: "Invalid kata" };
+  try {
+    const data = await revealKata(id);
+    refresh();
     return { ok: true, data };
   } catch (e) {
     return { ok: false, error: message(e) };

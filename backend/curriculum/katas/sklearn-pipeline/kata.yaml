@@ -1,0 +1,33 @@
+id: sklearn-pipeline
+level: 6
+topic: 3
+title: "An honest scikit-learn pipeline: split, scale, fit, evaluate"
+minutes: 25
+difficulty: 2
+requires: [numpy, scikit-learn]
+why: |
+  Most production ML on tables is still scikit-learn, and the most common silent bug is leakage: computing the scaler's
+  mean on all data, so test rows influence training. A `Pipeline` fits every step on the training split only and makes
+  the whole thing one object you can save and serve.
+bridge: |
+  - scikit-learn objects all share one interface, like a Kotlin interface: `fit(X, y)` learns, `predict(X)` /
+    `transform(X)` applies. A `Pipeline` chains them and is itself a model.
+  - `train_test_split(X, y, test_size=0.25, random_state=seed)` returns four arrays in the order
+    `X_train, X_test, y_train, y_test`.
+  - Attributes learned by `fit` end with an underscore: `model.coef_`, `scaler.mean_`.
+  - Returning a `dict` with fixed keys is common in Python scripts; in Kotlin you would return a data class.
+task: |
+  Write the module `pipeline.py`.
+
+  1. `make_model()` returns an unfitted `Pipeline` with two steps named `"scale"` (a `StandardScaler`) and `"model"`
+     (a `LinearRegression`).
+  2. `train_and_evaluate(X, y, seed=0)` splits the data with `train_test_split(..., test_size=0.25, random_state=seed)`,
+     fits `make_model()` on the training part only, and returns a dict with:
+     - `"model"`: the fitted pipeline,
+     - `"rmse"`: the root mean squared error on the test part (a float),
+     - `"r2"`: the R² score on the test part (a float),
+     - `"n_train"` and `"n_test"`: the sizes of the two parts.
+hints:
+  - "`from sklearn.pipeline import Pipeline`; `Pipeline([(\"scale\", StandardScaler()), (\"model\", LinearRegression())])`."
+  - "`from sklearn.metrics import mean_squared_error, r2_score`; RMSE is `float(np.sqrt(mean_squared_error(y_test, pred)))`."
+  - "Fit only on the training split: `model.fit(X_train, y_train)`, then `pred = model.predict(X_test)`."

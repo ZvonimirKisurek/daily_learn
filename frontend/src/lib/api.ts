@@ -3,7 +3,7 @@ import "server-only";
 import { withTrack, type Track } from "./tracks";
 import type {
   AuditItem, AuditReviewInput, NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
-  GradeResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, Skill, SubmissionResult,
+  GradeResult, KataDetail, KataList, KataSubmitResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, Skill, SubmissionResult,
   TaskDetail, Today,
 } from "./types";
 
@@ -122,6 +122,12 @@ export const suspendReview = (id: string, suspended: boolean) =>
 export const getRetro = (weekStart: string) => request<Retro>(`/api/retro/${weekStart}`);
 export const putRetro = (weekStart: string, body: RetroInput) => request<Retro>(`/api/retro/${weekStart}`, { method: "PUT", body: JSON.stringify(body) });
 export const getMath = () => request<MathDrill>("/api/math/today");
+/** Code katas: the library with progress, one kata, a pasted pytest run (graded by code), and revealing the solution. */
+export const getKatas = () => request<KataList>("/api/katas");
+export const getKata = (id: string) => request<KataDetail>(`/api/katas/${encodeURIComponent(id)}`);
+export const submitKata = (id: string, testOutput: string) =>
+  request<KataSubmitResult>(`/api/katas/${encodeURIComponent(id)}/submit`, { method: "POST", body: JSON.stringify({ test_output: testOutput }) });
+export const revealKata = (id: string) => request<KataDetail>(`/api/katas/${encodeURIComponent(id)}/reveal`, { method: "POST" });
 export const answerMath = (day: string, idx: number, answer: string) =>
   request<MathAnswer>(`/api/math/${day}/${idx}/answer`, { method: "POST", body: JSON.stringify({ answer }) });
 
