@@ -128,6 +128,31 @@ def updown_train_task() -> dict:
     return {k: r.get(k) for k in ("status", "version", "kind", "promoted", "proven", "note")}
 
 
+@app.task(name="app.tasks.gold_daily", soft_time_limit=3600)
+def gold_daily_task() -> dict:
+    """Gold (app/gold): yesterday's minute bid/ask bars, the release calendar and FRED macro every morning; on Sundays
+    the walk-forward study is re-run and saved, which updates the rules the shadow book trades. PAPER ONLY."""
+    from datetime import datetime, timezone
+
+    import httpx
+
+    from app.config import get_settings
+    from app.gold import calendar as cal
+    from app.gold import data as gd
+    from app.gold import research
+
+    s = get_settings()
+    out: dict = {}
+    with httpx.Client(timeout=30) as http:
+        out["bars"] = gd.backfill(http, days=7)
+        out["calendar"] = cal.sync(http, s.fred_api_key, weekly=False)
+        out["macro"] = gd.sync_macro(http)
+    if datetime.now(timezone.utc).weekday() == 6:
+        r = research.run(save=True)
+        out["research"] = r.get("status")
+    return out
+
+
 @app.task(name="app.tasks.prune_old_data")
 def prune_old_data_task() -> dict:
     from app.maintenance import prune

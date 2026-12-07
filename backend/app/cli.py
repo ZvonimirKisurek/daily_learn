@@ -123,6 +123,39 @@ def _updown(args) -> int:
     return 0
 
 
+def _gold(args) -> int:
+    import json
+
+    import httpx
+
+    from app.gold import calendar as cal
+    from app.gold import data as gd
+    from app.gold import live, research
+
+    s = get_settings()
+    if args.cmd == "gold-backfill":
+        with httpx.Client(timeout=30) as http:
+            print("calendar:", cal.sync(http, s.fred_api_key))
+            print("macro:", gd.sync_macro(http))
+            print("bars:", gd.backfill(http, days=args.days))
+        return 0
+    if args.cmd == "gold-research":
+        r = research.run(months=args.months, save=args.save, with_ml=not args.no_ml)
+        print(research.report_text(r))
+        if args.json:
+            print(json.dumps(research._jsonable(r), indent=2, default=str))
+        return 0
+    if args.cmd == "gold-live":
+        if args.once:
+            with httpx.Client(timeout=15) as http:
+                print(json.dumps(live.Live(s, http).tick(), indent=2, default=str))
+            return 0
+        live.run_forever(s)
+        return 0
+    print(live.report_text(live.report(args.days)))
+    return 0
+
+
 def _dry_run(only: list[str] | None, track: str | None = None) -> int:
     """Fetch + parse every source without touching the DB or OpenAI. Doubles as a source-liveness check."""
     from app.ingestion.pipeline import fetch_all
@@ -217,6 +250,17 @@ def main() -> int:
     rs.add_argument("--save", action="store_true", help="also save the best residual model for the shadow agent 'edge'")
     rs.add_argument("--json", action="store_true", help="also print the full report as JSON")
     sub.add_parser("updown-daily", help="print today's daily plan (the morning message) without sending it")
+    gb = sub.add_parser("gold-backfill", help="gold: download minute bid/ask history (Dukascopy), release calendar, FRED macro")
+    gb.add_argument("--days", type=int, default=1100, help="how far back (default 1100 days, ~3 years; skips stored days)")
+    gr_ = sub.add_parser("gold-research", help="gold: walk-forward study of the intraday rules after real costs (out of sample only)")
+    gr_.add_argument("--months", type=int, default=24, help="test months (default 24; 12 more before them are used to choose)")
+    gr_.add_argument("--save", action="store_true", help="save the report and the rules the shadow book should trade")
+    gr_.add_argument("--no-ml", action="store_true", help="skip the logistic model (faster)")
+    gr_.add_argument("--json", action="store_true")
+    gl = sub.add_parser("gold-live", help="gold: the shadow book on Gate XAU_USDT quotes (PAPER ONLY; its own container)")
+    gl.add_argument("--once", action="store_true", help="one tick, printed, then exit")
+    gt = sub.add_parser("gold-trades", help="gold: the shadow book's results per rule")
+    gt.add_argument("--days", type=float, default=30)
     tg = sub.add_parser("telegram-test", help="send a test message to your Telegram chat")
     tg.add_argument("--text", default="Test from MLE-Sprint: the assistant can reach you.")
     args = parser.parse_args()
@@ -339,6 +383,8 @@ def main() -> int:
         return 0
     if args.cmd == "regenerate-lessons":
         return _regenerate_lessons(args)
+    if args.cmd.startswith("gold-"):
+        return _gold(args)
     if args.cmd.startswith(("updown-", "audit-")) or args.cmd == "telegram-test":
         return _updown(args)
     if args.cmd in ("generate-weekly", "generate-daily"):

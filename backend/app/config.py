@@ -170,6 +170,12 @@ class Settings(BaseSettings):
     bitcoin_bet_calibration_days: int = 30  # track-record window used to calibrate the forecast's confidence
     temp_bitcoin: float = 0.4  # the confluence rules are arithmetic now: less sampling noise, fewer repair round-trips
 
+    # --- Gold (XAU/USD) intraday research + shadow book (app/gold). PAPER ONLY: no order is ever sent ---
+    gold_tick_seconds: int = 5  # the shadow loop reads Gate's XAU_USDT best bid / ask this often
+    gold_fill_delay: int = 15  # seconds from a signal to its paper fill (a person or a bot placing the order)
+    gold_qty_oz: float = 1.0  # paper position size in ounces (1 oz ~ one 0.01-lot CFD)
+    gold_alerts: bool = False  # Telegram ping on every paper open / close (marked PAPER)
+    fred_api_key: str = ""  # free key from fred.stlouisfed.org: exact NFP / CPI release dates for the study
     # --- Short-term Up/Down markets (Polymarket 5m / 15m) and the Telegram assistant (app/updown, app/assistant) ---
     updown_tick_seconds: int = 10  # the live loop looks at both markets this often
     updown_alert_prob: float = 0.90  # ping only when the model gives one side at least this...

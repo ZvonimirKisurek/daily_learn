@@ -49,6 +49,8 @@ app.conf.update(
         "bitcoin-hourly-price": {"task": "app.tasks.record_bitcoin_price", "schedule": crontab(minute=0)},
         # The short-term model keeps learning: new windows resolve every 5 minutes, so retrain every 3 hours.
         "updown-train": {"task": "app.tasks.updown_train", "schedule": crontab(minute=25, hour="*/3")},
+        # Gold: yesterday's bars + calendar + macro at 05:40 UTC; the walk-forward study re-runs on Sundays.
+        "gold-daily": {"task": "app.tasks.gold_daily", "schedule": crontab(minute=40, hour=5)},
         "bitcoin-daily-insight": {"task": "app.tasks.generate_bitcoin_daily_insight", "schedule": crontab(minute=0, hour=9)},
     },
 )

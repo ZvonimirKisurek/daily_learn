@@ -1,0 +1,276 @@
+"""Gold price data with both sides of the book, so every simulated fill pays the real spread.
+
+Lesson from the BTC Up/Down work: a backtest on minute TRADE prices that lag the market faked a 171/173 win record.
+So nothing here uses last-trade prices for fills. History comes as minute BID and ASK candles; the live loop records
+the real best bid / ask of the instrument it would trade.
+
+    history   Dukascopy (free, no key): one file per day and side, minute candles of XAUUSD and EURUSD back to 2003.
+    live      Gate XAU_USDT perpetual (the venue the owner already uses): best bid / ask from the public order book.
+    macro     FRED daily CSV (no key): DFII10 (10y real yield), DTWEXBGS (broad dollar index).
+"""
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import lzma
+import struct
+import time
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+
+import httpx
+import numpy as np
+
+from app.db import get_pool
+
+log = logging.getLogger(__name__)
+
+DUKAS_URL = "https://datafeed.dukascopy.com/datafeed/{sym}/{y}/{m:02d}/{d:02d}/{side}_candles_min_1.bi5"
+# Dukascopy stores prices as integers: price = int / POINT.
+POINT = {"XAUUSD": 1000.0, "XAGUSD": 1000.0, "EURUSD": 100000.0, "USDJPY": 1000.0}
+GATE_URL = "https://api.gateio.ws/api/v4/futures/usdt"
+GATE_CONTRACT = "XAU_USDT"
+FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+MACRO_SERIES = ("DFII10", "DTWEXBGS")
+UA = {"User-Agent": "mle-sprint-research/1.0"}
+
+
+# ----------------------------------------------------------------------------------------------- bars
+@dataclass
+class Bars:
+    """Minute bars, oldest first. t = the minute's open time (epoch seconds, UTC). b* = bid OHLC, a* = ask OHLC."""
+    t: np.ndarray
+    bo: np.ndarray
+    bh: np.ndarray
+    bl: np.ndarray
+    bc: np.ndarray
+    ao: np.ndarray
+    ah: np.ndarray
+    al: np.ndarray
+    ac: np.ndarray
+
+    def __len__(self) -> int:
+        return len(self.t)
+
+    @property
+    def mid(self) -> np.ndarray:  # mid close
+        return (self.bc + self.ac) / 2
+
+    @property
+    def spread(self) -> np.ndarray:  # close spread
+        return self.ac - self.bc
+
+    def index_of(self, ts: float) -> int:
+        """Index of the bar that opens exactly at ts, else -1."""
+        i = int(np.searchsorted(self.t, ts))
+        return i if i < len(self.t) and self.t[i] == ts else -1
+
+    def slice(self, a: int, b: int) -> "Bars":
+        return Bars(*(getattr(self, f)[a:b] for f in FIELDS))
+
+    @staticmethod
+    def from_rows(rows: list) -> "Bars":
+        """rows of (t, bo, bh, bl, bc, ao, ah, al, ac); t epoch seconds or datetime."""
+        if not rows:
+            return Bars(*(np.zeros(0, dtype=np.int64 if f == "t" else float) for f in FIELDS))
+        cols = list(zip(*rows))
+        t = np.array([int(x.timestamp()) if isinstance(x, datetime) else int(x) for x in cols[0]], dtype=np.int64)
+        order = np.argsort(t, kind="stable")
+        return Bars(t[order], *(np.asarray(c, dtype=float)[order] for c in cols[1:]))
+
+
+FIELDS = ("t", "bo", "bh", "bl", "bc", "ao", "ah", "al", "ac")
+
+
+# ----------------------------------------------------------------------------------------------- Dukascopy
+def parse_candles(raw: bytes, day_start: int, point: float) -> list[tuple]:
+    """A Dukascopy day file (LZMA) of minute candles -> [(t, open, high, low, close)]. Each record is big-endian
+    5 x int32 + float32: seconds from midnight, open, close, low, high, volume. Minutes without a tick (volume 0)
+    are copies of the previous close and are dropped: they are not prices anyone traded at."""
+    if not raw:
+        return []
+    data = lzma.decompress(raw)
+    out = []
+    for sec, o, c, lo, hi, vol in struct.iter_unpack(">5if", data):
+        if vol <= 0:
+            continue
+        o, c, lo, hi = o / point, c / point, lo / point, hi / point
+        if not (lo <= min(o, c) and hi >= max(o, c)):
+            continue  # a broken record
+        out.append((day_start + sec, o, hi, lo, c))
+    return out
+
+
+def dukascopy_day(http: httpx.Client, symbol: str, day: date) -> list[tuple]:
+    """Bid and ask minute candles of one UTC day joined on time -> [(t, bo, bh, bl, bc, ao, ah, al, ac)]."""
+    start = int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
+    sides = {}
+    for side in ("BID", "ASK"):
+        url = DUKAS_URL.format(sym=symbol, y=day.year, m=day.month - 1, d=day.day, side=side)  # month is 0-based
+        r = http.get(url, headers=UA, timeout=30)
+        if r.status_code == 404:
+            return []
+        r.raise_for_status()
+        sides[side] = {row[0]: row[1:] for row in parse_candles(r.content, start, POINT[symbol])}
+    bid, ask = sides["BID"], sides["ASK"]
+    rows = []
+    for t in sorted(set(bid) & set(ask)):
+        b, a = bid[t], ask[t]
+        if a[3] < b[3]:  # crossed close: a bad print
+            continue
+        rows.append((t, *b, *a))
+    return rows
+
+
+def save_bars(symbol: str, source: str, rows: list[tuple]) -> int:
+    if not rows:
+        return 0
+    with get_pool().connection() as conn, conn.cursor() as cur:
+        cur.executemany(
+            """insert into gold_bars_1m (symbol, source, t, bo, bh, bl, bc, ao, ah, al, ac)
+               values (%s, %s, to_timestamp(%s), %s, %s, %s, %s, %s, %s, %s, %s)
+               on conflict (symbol, source, t) do update set bo = excluded.bo, bh = excluded.bh, bl = excluded.bl,
+                    bc = excluded.bc, ao = excluded.ao, ah = excluded.ah, al = excluded.al, ac = excluded.ac""",
+            [(symbol, source, *r) for r in rows])
+    return len(rows)
+
+
+def stored_days(symbol: str, source: str = "dukascopy") -> set[date]:
+    with get_pool().connection() as conn:
+        rows = conn.execute("select distinct (t at time zone 'UTC')::date as d from gold_bars_1m where symbol = %s and source = %s",
+                            (symbol, source)).fetchall()
+    return {r["d"] for r in rows}
+
+
+def backfill(http: httpx.Client, days: int = 1100, symbols=("XAUUSD", "EURUSD"), pause: float = 0.1) -> dict:
+    """Download the missing weekdays of the last `days` days (yesterday back). Safe to re-run: skips stored days."""
+    today = datetime.now(timezone.utc).date()
+    out = {}
+    for sym in symbols:
+        have = stored_days(sym)
+        n_days = n_rows = 0
+        for k in range(days, 0, -1):
+            d = today - timedelta(days=k)
+            if d in have or d.weekday() == 5:  # Saturday: closed all day
+                continue
+            try:
+                rows = dukascopy_day(http, sym, d)
+            except httpx.HTTPError as exc:
+                log.warning("dukascopy %s %s: %r", sym, d, exc)
+                continue
+            n_rows += save_bars(sym, "dukascopy", rows)
+            n_days += 1
+            time.sleep(pause)
+        out[sym] = {"days": n_days, "bars": n_rows}
+    return out
+
+
+def load_bars(symbol: str, start: datetime, end: datetime, source: str = "dukascopy") -> Bars:
+    with get_pool().connection() as conn:
+        rows = conn.execute(
+            """select t, bo, bh, bl, bc, ao, ah, al, ac from gold_bars_1m
+               where symbol = %s and source = %s and t >= %s and t < %s order by t""", (symbol, source, start, end)).fetchall()
+    return Bars.from_rows([tuple(r.values()) for r in rows])
+
+
+# ----------------------------------------------------------------------------------------------- Gate (live)
+@dataclass(frozen=True)
+class Quote:
+    t: float
+    bid: float
+    ask: float
+    bid_sz: float
+    ask_sz: float
+    mark: float | None = None
+    funding: float | None = None
+
+
+def gate_quote(http: httpx.Client, contract: str = GATE_CONTRACT) -> Quote:
+    """Best bid / ask of the Gate perpetual (public endpoints, no key)."""
+    r = http.get(f"{GATE_URL}/order_book", params={"contract": contract, "limit": 5}, headers=UA, timeout=10)
+    r.raise_for_status()
+    b = r.json()
+    bid, ask = b["bids"][0], b["asks"][0]
+    mark = funding = None
+    try:
+        c = http.get(f"{GATE_URL}/contracts/{contract}", headers=UA, timeout=10).json()
+        mark, funding = float(c.get("mark_price") or 0) or None, float(c.get("funding_rate") or 0)
+    except (httpx.HTTPError, ValueError):
+        pass
+    return Quote(time.time(), float(bid["p"]), float(ask["p"]), float(bid["s"]), float(ask["s"]), mark, funding)
+
+
+def gate_contract(http: httpx.Client, contract: str = GATE_CONTRACT) -> dict:
+    """Fees and size rules as Gate publishes them (maker_fee_rate, taker_fee_rate, quanto_multiplier, order_size_min)."""
+    r = http.get(f"{GATE_URL}/contracts/{contract}", headers=UA, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def save_quote(q: Quote) -> None:
+    with get_pool().connection() as conn:
+        conn.execute("""insert into gold_quotes (t, bid, ask, mark, funding, bid_sz, ask_sz)
+                        values (to_timestamp(%s), %s, %s, %s, %s, %s, %s) on conflict (t) do nothing""",
+                     (q.t, q.bid, q.ask, q.mark, q.funding, q.bid_sz, q.ask_sz))
+
+
+def quotes_to_bars(t: np.ndarray, bid: np.ndarray, ask: np.ndarray) -> Bars:
+    """Ticks (every few seconds) -> minute bars of bid and ask. A minute is built only from its own ticks."""
+    if len(t) == 0:
+        return Bars.from_rows([])
+    m = (np.asarray(t, dtype=float) // 60 * 60).astype(np.int64)
+    rows = []
+    starts = np.flatnonzero(np.r_[True, m[1:] != m[:-1]])
+    ends = np.r_[starts[1:], len(m)]
+    for a, b in zip(starts, ends):
+        bb, aa = bid[a:b], ask[a:b]
+        rows.append((int(m[a]), bb[0], bb.max(), bb.min(), bb[-1], aa[0], aa.max(), aa.min(), aa[-1]))
+    return Bars.from_rows(rows)
+
+
+def load_quote_bars(since: datetime) -> Bars:
+    with get_pool().connection() as conn:
+        rows = conn.execute("select extract(epoch from t) as t, bid, ask from gold_quotes where t >= %s order by t", (since,)).fetchall()
+    if not rows:
+        return Bars.from_rows([])
+    return quotes_to_bars(np.array([float(r["t"]) for r in rows]), np.array([r["bid"] for r in rows]), np.array([r["ask"] for r in rows]))
+
+
+# ----------------------------------------------------------------------------------------------- FRED (daily macro)
+def fred_series(http: httpx.Client, series: str) -> list[tuple[date, float]]:
+    r = http.get(FRED_CSV.format(series=series), headers=UA, timeout=30)
+    r.raise_for_status()
+    out = []
+    for row in csv.reader(io.StringIO(r.text)):
+        if len(row) < 2 or not row[0][:1].isdigit():
+            continue
+        try:
+            out.append((date.fromisoformat(row[0]), float(row[1])))
+        except ValueError:
+            continue  # "." = no value that day
+    return out
+
+
+def sync_macro(http: httpx.Client) -> dict:
+    out = {}
+    for s in MACRO_SERIES:
+        try:
+            rows = fred_series(http, s)
+        except httpx.HTTPError as exc:
+            log.warning("FRED %s: %r", s, exc)
+            continue
+        with get_pool().connection() as conn, conn.cursor() as cur:
+            cur.executemany("""insert into gold_macro (series, d, value) values (%s, %s, %s)
+                               on conflict (series, d) do update set value = excluded.value""", [(s, d, v) for d, v in rows])
+        out[s] = len(rows)
+    return out
+
+
+def load_macro() -> dict[str, list[tuple[date, float]]]:
+    with get_pool().connection() as conn:
+        rows = conn.execute("select series, d, value from gold_macro order by series, d").fetchall()
+    out: dict[str, list] = {}
+    for r in rows:
+        out.setdefault(r["series"], []).append((r["d"], r["value"]))
+    return out

@@ -1,0 +1,330 @@
+"""Intraday gold trading rules and an honest fill simulator.
+
+Each rule turns minute bars into signals: at the close of bar i, go long (+1) or short (-1) with a stop distance,
+an optional target and a maximum holding time. The simulator then fills them the way a person or bot really would:
+
+    entry    at the OPEN of bar i + 1 + delay, at the ASK when buying and the BID when selling, plus slippage
+             (more slippage in the first minutes after a macro release, when the book is thin)
+    stop     a stop-market order: hit when the bid (long) / ask (short) touches it; filled at the stop or worse if the
+             price gapped through it, plus slippage
+    target   a resting limit order: filled at the target, no slippage
+    both     if the stop and the target are both inside one minute bar, the STOP is assumed first (pessimistic)
+    time     closed at the bar close (bid for a long, ask for a short) when the holding time runs out, or before a
+             gap in the data (weekend, daily break)
+    costs    the venue's fee on both sides, plus funding on a perpetual when a funding time is crossed
+
+The rules come from what the literature documents for intraday gold, each with ONE pre-registered setting (fixed
+before looking at results) and a small grid the walk-forward study may choose from:
+
+    news_momentum   after NFP / CPI / FOMC, trade WITH the first minutes' move (prices take time to absorb news)
+    news_fade       the same, AGAINST it (the first move overshoots)
+    breakout        the first break of the overnight (Asian) range after the London or New York open
+    intraday_mom    the day's return so far (since 18:00 ET) predicts the move into the COMEX close
+                    (Gao, Han, Li & Zhou 2018, "Market intraday momentum", for equities; tested here for gold)
+    session         simply holding gold through one session (the "gold rises in Asia, falls in New York" pattern)
+"""
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+from app.gold.data import Bars
+
+NY = ZoneInfo("America/New_York")
+LDN = ZoneInfo("Europe/London")
+GAP_S = 20 * 60  # a jump of more than this between bars = market closed (daily break, weekend)
+
+
+# ----------------------------------------------------------------------------------------------- venues
+@dataclass(frozen=True)
+class Venue:
+    name: str
+    fee_rate: float          # per side, on notional (a perpetual's taker fee)
+    commission_oz: float     # per side, USD per ounce (a CFD / futures commission)
+    slip: float              # USD per ounce on a market order, normal times
+    news_slip: float         # ...within NEWS_SLIP_MIN minutes after a release
+    funding_8h: float = 0.0  # mean |funding| per 8 hours (perpetuals), charged when 00/08/16 UTC is crossed
+    min_oz: float = 1.0
+    about: str = ""
+
+
+VENUES = {
+    "gate": Venue("gate", 0.0005, 0.0, 0.10, 0.60, 0.0001, 0.01,
+                  "Gate XAU_USDT perpetual, taker 0.05% per side (VIP 0, TradFi schedule from 2026-09-01), 24/7"),
+    "cfd": Venue("cfd", 0.0, 0.035, 0.10, 0.60, 0.0, 1.0,
+                 "Raw-spread CFD (IC Markets / Pepperstone type): about $3.50 per 100 oz per side, 0.01 lot = 1 oz"),
+    "mgc": Venue("mgc", 0.0, 0.12, 0.10, 0.60, 0.0, 10.0,
+                 "COMEX Micro Gold futures (10 oz) at a low-cost futures broker, about $1.20 per contract per side"),
+}
+NEWS_SLIP_MIN = 5
+
+
+# ----------------------------------------------------------------------------------------------- local time
+def local_clock(t: np.ndarray, tz: ZoneInfo) -> tuple[np.ndarray, np.ndarray]:
+    """(local minute of day, local day number) for each epoch second, DST-aware (offset taken per UTC day)."""
+    if len(t) == 0:
+        return np.zeros(0, int), np.zeros(0, int)
+    uniq, inv = np.unique(t // 86400, return_inverse=True)
+    off = np.array([int(datetime.fromtimestamp(int(d) * 86400 + 43200, tz=timezone.utc).astimezone(tz).utcoffset().total_seconds())
+                    for d in uniq], dtype=np.int64)
+    o = off[inv]
+    lt = t + o
+    return (lt % 86400) // 60, lt // 86400
+
+
+def ranges(b: Bars, n: int = 60) -> np.ndarray:
+    """Mean bid range of the last n bars, up to and including bar i: the per-minute volatility used to size stops."""
+    r = b.bh - b.bl
+    c = np.cumsum(np.r_[0.0, r])
+    i = np.arange(len(r))
+    lo = np.maximum(0, i + 1 - n)
+    return (c[i + 1] - c[lo]) / np.maximum(1, i + 1 - lo)
+
+
+# ----------------------------------------------------------------------------------------------- signals
+@dataclass(frozen=True)
+class Signal:
+    i: int                 # decided at the close of this bar
+    side: int              # +1 long, -1 short
+    stop: float            # USD distance from entry
+    hold: int              # maximum minutes in the trade
+    target: float | None = None
+    news: bool = False     # entry falls in the thin minutes after a release (more slippage)
+
+
+@dataclass(frozen=True)
+class Rule:
+    name: str
+    default: dict                    # the pre-registered setting
+    grid: dict = field(default_factory=dict)
+
+    def settings(self) -> list[dict]:
+        keys = list(self.grid)
+        return [dict(self.default, **dict(zip(keys, vals))) for vals in itertools.product(*(self.grid[k] for k in keys))] or [self.default]
+
+
+def _news(b: Bars, events: np.ndarray, p: dict, fade: bool) -> list[Signal]:
+    rng = ranges(b)
+    out = []
+    for at in events:
+        j0 = b.index_of(int(at) - 60)                       # the last minute before the release
+        j = b.index_of(int(at) + (p["wait"] - 1) * 60)      # the minute that ends `wait` minutes after it
+        if j0 < 0 or j < 0:
+            continue
+        move = b.mid[j] - b.mid[j0]
+        vol = rng[j0]
+        if vol <= 0 or abs(move) < p["k"] * vol * 5:          # k x (5 minutes of normal range)
+            continue
+        side = int(np.sign(move)) * (-1 if fade else 1)
+        out.append(Signal(j, side, p["stop_k"] * abs(move), p["hold"], news=p["wait"] <= NEWS_SLIP_MIN))
+    return out
+
+
+def news_momentum(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
+    return _news(b, events, p, fade=False)
+
+
+def news_fade(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
+    return _news(b, events, p, fade=True)
+
+
+OPENS = {"london": (LDN, 8 * 60), "ny": (NY, 8 * 60 + 20)}  # LBMA/London open; COMEX day-session open
+
+
+def _days(day: np.ndarray):
+    """Index ranges of each local day (bars are in time order, so a day is one contiguous run)."""
+    if not len(day):
+        return
+    starts = np.flatnonzero(np.r_[True, day[1:] != day[:-1]])
+    ends = np.r_[starts[1:], len(day)]
+    for a, z in zip(starts, ends):
+        yield np.arange(a, z)
+
+
+def breakout(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
+    tz, open_min = OPENS[p["session"]]
+    minute, day = local_clock(b.t, tz)
+    rng = ranges(b)
+    mid = b.mid
+    out = []
+    for idx in _days(day):
+        pre = idx[(minute[idx] >= open_min - p["range_h"] * 60) & (minute[idx] < open_min)]
+        after = idx[(minute[idx] >= open_min) & (minute[idx] < open_min + p["window"])]
+        if len(pre) < p["range_h"] * 60 * 0.6 or not len(after):
+            continue
+        hi, lo = mid[pre].max(), mid[pre].min()
+        buf = p["buf_k"] * rng[pre[-1]]
+        for i in after:
+            if mid[i] > hi + buf or mid[i] < lo - buf:
+                side = 1 if mid[i] > hi + buf else -1
+                stop = min(hi - lo, 30 * rng[i]) if hi > lo else 30 * rng[i]
+                out.append(Signal(int(i), side, max(stop, 1e-6), p["hold"]))
+                break
+    return out
+
+
+def intraday_mom(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
+    minute, day = local_clock(b.t, NY)
+    # the gold trading day starts at 18:00 ET: shift so one "day" runs 18:00 -> 17:00
+    gday = day + (minute >= 18 * 60)
+    rng = ranges(b)
+    mid = b.mid
+    out = []
+    for idx in _days(gday):
+        sig = idx[minute[idx] == p["at"]]
+        if not len(sig) or minute[idx[0]] < 18 * 60:  # the day's first bar must be its 18:00 ET open
+            continue
+        ret = mid[sig[0]] - mid[idx[0]]
+        if abs(ret) < p["k"] * rng[sig[0]] * 30:
+            continue
+        enter = idx[minute[idx] == p["enter"] - 1]  # decided at the close of the minute before the entry time
+        if not len(enter) or enter[0] < sig[0]:
+            continue
+        out.append(Signal(int(enter[0]), int(np.sign(ret)), 40 * rng[enter[0]], p["hold"]))
+    return out
+
+
+SESSIONS = {"asia": (18 * 60, 3 * 60), "london": (3 * 60, 8 * 60 + 20), "ny": (8 * 60 + 20, 13 * 60 + 30), "late": (13 * 60 + 30, 17 * 60)}
+
+
+def session(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
+    start, end = SESSIONS[p["session"]]
+    minute, _ = local_clock(b.t, NY)
+    hold = (end - start) % (24 * 60)
+    rng = ranges(b)
+    out = []
+    for i in np.flatnonzero(minute == start):  # decided on the session's first bar, entered on the next
+        out.append(Signal(int(i), p["side"], 60 * rng[i], hold))
+    return out
+
+
+RULES = {
+    "news_momentum": (news_momentum, Rule("news_momentum", {"wait": 5, "k": 1.0, "hold": 60, "stop_k": 1.0},
+                                          {"wait": [2, 5, 15], "k": [1.0, 2.0], "hold": [30, 120]})),
+    "news_fade": (news_fade, Rule("news_fade", {"wait": 5, "k": 1.0, "hold": 60, "stop_k": 1.0},
+                                  {"wait": [2, 5, 15], "k": [1.0, 2.0], "hold": [30, 120]})),
+    "breakout": (breakout, Rule("breakout", {"session": "london", "range_h": 6, "window": 120, "buf_k": 0.0, "hold": 240},
+                                {"session": ["london", "ny"], "range_h": [3, 6], "buf_k": [0.0, 2.0], "hold": [120, 240]})),
+    "intraday_mom": (intraday_mom, Rule("intraday_mom", {"at": 10 * 60, "enter": 13 * 60, "hold": 30, "k": 0.0},
+                                        {"at": [9 * 60 + 30, 10 * 60, 12 * 60], "enter": [12 * 60, 13 * 60], "hold": [30, 60]})),
+    "session": (session, Rule("session", {"session": "asia", "side": 1},
+                              {"session": list(SESSIONS), "side": [1, -1]})),
+}
+
+
+def signals(name: str, b: Bars, events: np.ndarray, params: dict) -> list[Signal]:
+    return RULES[name][0](b, events, params)
+
+
+# ----------------------------------------------------------------------------------------------- simulator
+@dataclass(frozen=True)
+class Trade:
+    signal_t: int
+    entry_t: int
+    exit_t: int
+    side: int
+    entry: float
+    exit: float
+    reason: str
+    gross: float   # USD per ounce, at the prices you get (spread and slippage included)
+    mid: float     # USD per ounce at mid prices, no costs at all: what a chart "shows"
+    costs: float   # fees + funding per ounce
+    net: float     # gross - costs
+
+
+def _funding_crossings(t0: int, t1: int) -> int:
+    return int(t1 // 28800 - t0 // 28800)
+
+
+def simulate(b: Bars, sigs: list[Signal], venue: Venue, delay: int = 0) -> list[Trade]:
+    """Fill the signals one at a time (one position per rule; a signal during an open trade is skipped)."""
+    n = len(b)
+    if n == 0:
+        return []
+    gaps = np.flatnonzero(np.diff(b.t) > GAP_S)  # bar k is the last before a gap
+    out: list[Trade] = []
+    busy_until = -1
+    for s in sorted(sigs, key=lambda x: x.i):
+        e = s.i + 1 + delay
+        if e >= n or e <= busy_until or b.t[e] - b.t[s.i] > GAP_S:
+            continue
+        slip = venue.news_slip if s.news else venue.slip
+        last = min(n - 1, e + s.hold - 1)
+        g = gaps[np.searchsorted(gaps, e):]
+        if len(g) and g[0] < last:
+            last = int(g[0])
+        w = slice(e, last + 1)
+        if s.side > 0:
+            entry = b.ao[e] + slip
+            stop_lv = entry - s.stop
+            hit_stop = np.flatnonzero(b.bl[w] <= stop_lv)
+            hit_tgt = np.flatnonzero(b.bh[w] >= entry + s.target) if s.target else np.zeros(0, int)
+        else:
+            entry = b.bo[e] - slip
+            stop_lv = entry + s.stop
+            hit_stop = np.flatnonzero(b.ah[w] >= stop_lv)
+            hit_tgt = np.flatnonzero(b.al[w] <= entry - s.target) if s.target else np.zeros(0, int)
+        ks = hit_stop[0] if len(hit_stop) else None
+        kt = hit_tgt[0] if len(hit_tgt) else None
+        if ks is not None and (kt is None or ks <= kt):
+            k = e + ks
+            if s.side > 0:
+                px = min(stop_lv, b.bo[k]) - venue.slip
+            else:
+                px = max(stop_lv, b.ao[k]) + venue.slip
+            reason = "stop"
+        elif kt is not None:
+            k = e + kt
+            px = entry + s.side * s.target
+            reason = "target"
+        else:
+            k = last
+            px = (b.bc[k] - venue.slip) if s.side > 0 else (b.ac[k] + venue.slip)
+            reason = "time"
+        gross = s.side * (px - entry)
+        # the same trade at mid prices with no slippage: add back the half spreads and the slippage paid
+        mid_pnl = gross + (b.ao[e] - b.bo[e]) / 2 + (b.ac[k] - b.bc[k]) / 2 + slip + (venue.slip if reason != "target" else 0.0)
+        exit_t = int(b.t[k]) + 60
+        costs = venue.fee_rate * (entry + px) + 2 * venue.commission_oz + venue.funding_8h * entry * _funding_crossings(int(b.t[e]), exit_t)
+        out.append(Trade(int(b.t[s.i]), int(b.t[e]), exit_t, s.side, float(entry), float(px), reason,
+                         float(gross), float(mid_pnl), float(costs), float(gross - costs)))
+        busy_until = k
+    return out
+
+
+# ----------------------------------------------------------------------------------------------- statistics
+def stats(trades: list[Trade]) -> dict:
+    if not trades:
+        return {"n": 0}
+    net = np.array([t.net for t in trades])
+    gross = np.array([t.gross for t in trades])
+    mid = np.array([t.mid for t in trades])
+    costs = np.array([t.costs for t in trades])
+    eq = np.cumsum(net)
+    dd = float((np.maximum.accumulate(np.r_[0.0, eq]) - np.r_[0.0, eq]).max())
+    months: dict[str, float] = {}
+    for t in trades:
+        m = datetime.fromtimestamp(t.entry_t, tz=timezone.utc).strftime("%Y-%m")
+        months[m] = months.get(m, 0.0) + t.net
+    sd = float(net.std(ddof=1)) if len(net) > 1 else 0.0
+    wins, losses = net[net > 0].sum(), -net[net < 0].sum()
+    return {
+        "n": len(trades),
+        "win_rate": round(float((net > 0).mean()), 3),
+        "net_avg": round(float(net.mean()), 3),            # USD per ounce per trade, after everything
+        "net_total": round(float(net.sum()), 2),
+        "gross_avg": round(float(gross.mean()), 3),        # after spread and slippage, before fees
+        "mid_avg": round(float(mid.mean()), 3),            # what the rule "earns" on a chart, with no costs at all
+        "cost_avg": round(float(mid.mean() - net.mean()), 3),  # everything the market and the venue take per trade
+        "fees_avg": round(float(costs.mean()), 3),
+        "t_stat": round(float(net.mean() / sd * np.sqrt(len(net))), 2) if sd > 0 else 0.0,
+        "mid_t": round(float(mid.mean() / mid.std(ddof=1) * np.sqrt(len(mid))), 2) if len(mid) > 1 and mid.std() > 0 else 0.0,
+        "profit_factor": round(float(wins / losses), 2) if losses > 0 else None,
+        "max_drawdown": round(dd, 2),
+        "months": len(months),
+        "months_positive": round(sum(v > 0 for v in months.values()) / len(months), 2),
+    }
