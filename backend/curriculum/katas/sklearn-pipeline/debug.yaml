@@ -1,0 +1,14 @@
+title: 'Bug hunt: the test score is too good to be true'
+symptom: |
+  From a teammate: "Our held-out RMSE looks great, but in production the model is worse. One test says the
+  scaler saw data it shouldn't have. Is something leaking?"
+bug_lines:
+- 18
+explanation: |
+  The pipeline is fitted on ALL rows (`X, y`), including the test split, and then evaluated on that same test
+  split. The scaler's means and the regression weights have already seen the test rows: data leakage, so the score is
+  optimistic. Fit on the training split only: `make_model().fit(X_train, y_train)`. Leakage is the most expensive
+  silent bug in applied ML.
+hints:
+- The failing test checks the scaler's mean_. Which rows was the pipeline fitted on?
+- train_test_split returns X_train and y_train. Are they used anywhere?

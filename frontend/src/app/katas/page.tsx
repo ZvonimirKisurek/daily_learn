@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { CheckCircle2, Circle, Code2, Eye } from "lucide-react";
+import { Bug, CheckCircle2, Circle, Code2, Eye } from "lucide-react";
 import { ApiProblem } from "@/components/api-problem";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,12 +14,13 @@ export default function KatasPage() {
   return (
     <div className="mx-auto max-w-3xl">
       <header className="mb-8">
-        <div className="eyebrow mb-3 flex items-center gap-2 !text-primary"><Code2 className="size-3.5" /> Code katas · 20-30 minutes each</div>
-        <h1 className="text-4xl font-semibold tracking-tight"><span className="gradient-text">Write the code yourself</span></h1>
+        <div className="eyebrow mb-3 flex items-center gap-2 !text-primary"><Code2 className="size-3.5" /> Code katas · 10-30 minutes each</div>
+        <h1 className="text-4xl font-semibold tracking-tight"><span className="gradient-text">Find the bug, prompt the fix</span></h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
-          Hand-written exercises that follow the learning path: a task, a starter file, three hints, a test suite and a solution.
-          You code on your own machine, run the tests and paste the output. Only the tests decide the pass, and every suite is
-          proven against its solution, so a red test always means the code still needs work.
+          Katas marked with a bug icon are real ML code with one realistic bug and a bug report from a teammate. Read the code and
+          the failing tests, click the line with the bug, and write the fix as a prompt. An AI applies only what your prompt says,
+          then the tests run and decide the pass. All of it happens in the browser. Prefer to type the code yourself? Every kata
+          also has a &quot;Write it yourself&quot; mode.
         </p>
       </header>
       <Suspense fallback={<div className="space-y-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40 rounded-2xl" />)}</div>}><Library /></Suspense>
@@ -34,8 +35,8 @@ function Row({ k }: { k: KataSummary }) {
       <Link href={`/katas/${k.id}`} className="flex items-start gap-3 rounded-xl px-3 py-3 transition-colors hover:bg-white/[0.04]">
         {p.passed ? <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-primary" aria-label="passed" /> : <Circle className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-label="not passed yet" />}
         <div className="min-w-0 flex-1">
-          <div className="font-medium leading-snug">{k.title}</div>
-          <div className="mt-1 text-xs text-muted-foreground">{k.topic}</div>
+          <div className="flex items-center gap-1.5 font-medium leading-snug">{k.debug_title && <Bug className="size-3.5 shrink-0 text-amber-300" aria-label="has a bug hunt" />}{k.debug_title ?? k.title}</div>
+          <div className="mt-1 text-xs text-muted-foreground">{k.debug_title ? `${k.title} · ` : ""}{k.topic}</div>
           <div className="mt-2 flex flex-wrap gap-1.5">
             <Badge variant="outline">{k.minutes} min</Badge>
             <Badge variant="outline">{"●".repeat(k.difficulty)}{"○".repeat(3 - k.difficulty)}</Badge>

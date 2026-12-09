@@ -880,6 +880,7 @@ class KataProgressOut(BaseModel):
 class KataSummaryOut(BaseModel):
     id: str
     title: str
+    debug_title: str | None = None
     level: int
     topic: str
     minutes: int
@@ -906,6 +907,31 @@ class KataFileOut(BaseModel):
     content: str
 
 
+class KataDebugAttemptOut(BaseModel):
+    created_at: datetime
+    marked_lines: list[int]
+    prompt: str
+    located: bool
+    applied: bool
+    note: str | None
+    patch: str | None
+    changed_lines: int
+    report: dict | None
+    passed: bool
+
+
+class KataDebugOut(BaseModel):
+    title: str
+    symptom: str
+    code: str
+    hints: list[str]
+    failing_output: str
+    max_marked_lines: int
+    bug_lines: list[int] | None  # only after a pass or a reveal
+    explanation: str | None      # only after a pass or a reveal
+    attempts: list[KataDebugAttemptOut]
+
+
 class KataDetailOut(KataSummaryOut):
     level_title: str
     skill: str
@@ -922,6 +948,7 @@ class KataDetailOut(KataSummaryOut):
     tracking: bool
     prev_id: str | None
     next_id: str | None
+    debug: KataDebugOut | None  # the bug-hunt version, when the kata has one
 
 
 class KataSubmitIn(BaseModel):
@@ -936,3 +963,26 @@ class KataSubmitOut(BaseModel):
     progress: KataProgressOut
     solution: KataFileOut | None
     skill: dict | None
+
+
+class KataDebugIn(BaseModel):
+    marked_lines: list[int] = Field(min_length=1, max_length=3)
+    prompt: str = Field(min_length=15, max_length=2000)
+
+
+class KataDebugResultOut(BaseModel):
+    passed: bool
+    first_pass: bool
+    located: bool
+    applied: bool
+    note: str
+    patch: str
+    changed_lines: int
+    too_big: bool
+    report: dict | None
+    summary: str
+    progress: KataProgressOut
+    skill: dict | None
+    explanation: str | None
+    bug_lines: list[int] | None
+    solution: KataFileOut | None

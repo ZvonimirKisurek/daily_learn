@@ -3,7 +3,7 @@ import "server-only";
 import { withTrack, type Track } from "./tracks";
 import type {
   AuditItem, AuditReviewInput, NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
-  GradeResult, KataDetail, KataList, KataSubmitResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, Skill, SubmissionResult,
+  GradeResult, KataDebugResult, KataDetail, KataList, KataSubmitResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, Skill, SubmissionResult,
   TaskDetail, Today,
 } from "./types";
 
@@ -127,6 +127,9 @@ export const getKatas = () => request<KataList>("/api/katas");
 export const getKata = (id: string) => request<KataDetail>(`/api/katas/${encodeURIComponent(id)}`);
 export const submitKata = (id: string, testOutput: string) =>
   request<KataSubmitResult>(`/api/katas/${encodeURIComponent(id)}/submit`, { method: "POST", body: JSON.stringify({ test_output: testOutput }) });
+/** Debug mode: an AI applies the fix prompt (10-60 s), then the tests run: long timeout. */
+export const debugKata = (id: string, markedLines: number[], prompt: string) =>
+  request<KataDebugResult>(`/api/katas/${encodeURIComponent(id)}/debug`, { method: "POST", body: JSON.stringify({ marked_lines: markedLines, prompt }) }, 150_000);
 export const revealKata = (id: string) => request<KataDetail>(`/api/katas/${encodeURIComponent(id)}/reveal`, { method: "POST" });
 export const answerMath = (day: string, idx: number, answer: string) =>
   request<MathAnswer>(`/api/math/${day}/${idx}/answer`, { method: "POST", body: JSON.stringify({ answer }) });

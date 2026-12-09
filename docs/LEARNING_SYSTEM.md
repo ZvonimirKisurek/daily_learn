@@ -22,6 +22,11 @@ anti-hallucination design and the honesty of the measurements. Questions for rev
 >   learner runs the suite locally and pastes `pytest -v` output; code counts the passes. A first pass (without having
 >   opened the solution) moves the level's skill like a hands-on lab. Progress: migration 23 (`kata_progress`).
 >   First batch: 9 katas for levels 4-6 (Python/NumPy/pandas/matplotlib, vectors and stats, linear regression).
+>   **Debug mode (default where available):** 7 katas also ship a buggy version with one realistic planted bug (wrong
+>   axis, aliasing, sign error, data leakage...) and a teammate's bug report. The learner clicks the bug line(s) and writes
+>   the fix as a prompt; a "literal editor" model applies only that change (and refuses vague prompts), the kata's tests run
+>   in the sandbox, and code decides: right line marked + change applied + at most 8 lines changed + all tests pass.
+>   Attempts are kept (migration 24, `kata_debug_attempts`).
 
 ## 1. What it is, and who it is for
 

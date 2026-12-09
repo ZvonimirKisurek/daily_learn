@@ -343,16 +343,29 @@ export interface AuditReviewInput {
 /** Code katas: hand-written coding exercises graded only by their pytest suite (backend/curriculum/katas). */
 export interface KataProgress { attempts: number; passed: boolean; passed_at: string | null; solution_revealed: boolean; last_report: TestReport | null }
 export interface TestReport { expected: number; passed: number; failed: string[]; missing: string[]; all_passed: boolean; results: Record<string, string>; summary_line: string | null }
-export interface KataSummary { id: string; title: string; level: number; topic: string; minutes: number; difficulty: number; requires: string[]; progress: KataProgress }
+export interface KataSummary { id: string; title: string; debug_title: string | null; level: number; topic: string; minutes: number; difficulty: number; requires: string[]; progress: KataProgress }
 export interface KataLevel { level: number; title: string; skill: string; katas: KataSummary[] }
 export interface KataList { current_level: number | null; tracking: boolean; levels: KataLevel[] }
 export interface KataFile { path: string; content: string }
 export interface KataDetail extends KataSummary {
   level_title: string; skill: string; why: string; bridge: string; task: string; hints: string[]; starter: KataFile; tests: KataFile;
   test_names: string[]; install_command: string; run_command: string; solution: KataFile | null; tracking: boolean;
-  prev_id: string | null; next_id: string | null;
+  prev_id: string | null; next_id: string | null; debug: KataDebug | null;
 }
 export interface KataSubmitResult {
   passed: boolean; first_pass: boolean; report: TestReport; summary: string; progress: KataProgress; solution: KataFile | null;
   skill: { slug: string; level: number; delta: number } | null;
+}
+export interface KataDebugAttempt {
+  created_at: string; marked_lines: number[]; prompt: string; located: boolean; applied: boolean; note: string | null; patch: string | null;
+  changed_lines: number; report: TestReport | null; passed: boolean;
+}
+export interface KataDebug {
+  title: string; symptom: string; code: string; hints: string[]; failing_output: string; max_marked_lines: number;
+  bug_lines: number[] | null; explanation: string | null; attempts: KataDebugAttempt[];
+}
+export interface KataDebugResult {
+  passed: boolean; first_pass: boolean; located: boolean; applied: boolean; note: string; patch: string; changed_lines: number; too_big: boolean;
+  report: TestReport | null; summary: string; progress: KataProgress; skill: { slug: string; level: number; delta: number } | null;
+  explanation: string | null; bug_lines: number[] | null; solution: KataFile | null;
 }

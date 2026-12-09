@@ -1,0 +1,13 @@
+title: 'Bug hunt: the loss explodes during training'
+symptom: |
+  From a teammate: "Training starts fine, then the loss goes UP every epoch until it is inf and the weights are nan.
+  Lowering the learning rate only makes it explode more slowly."
+bug_lines:
+- 16
+explanation: |
+  The error is computed as `y - yhat`, which flips the sign of both gradients. Each step then moves uphill on
+  the loss (gradient ascent) and diverges at any learning rate. The MSE gradient uses `yhat - y`:
+  `err = predict(X, w, b) - y`. "Loss rises steadily even with a small learning rate" almost always means a sign error.
+hints:
+- A loss that grows even with a tiny learning rate means the steps point the wrong way. Where is the direction decided?
+- Derive d/dw of mean((Xw + b - y)^2). Which way round is the error inside?

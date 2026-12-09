@@ -1,0 +1,13 @@
+title: 'Bug hunt: the first word is treated as unknown'
+symptom: |
+  From a teammate: "The tokenizer looks fine, but after encoding, the very first word of our vocabulary
+  always comes out as 0, the same id we use for unknown words. The model can't tell 'the' from a typo. Two tests are red."
+bug_lines:
+- 22
+explanation: |
+  `build_vocab` gives ids from `len(vocab)`, so the first word gets id 0. But 0 is reserved for unknown words
+  in `encode` (`vocab.get(word, 0)`), so the first word and every unknown word collide. Ids must start at 1:
+  `vocab[word] = len(vocab) + 1`. Real tokenizers reserve special ids the same way (padding, unknown, start/end).
+hints:
+- 'Look at the two tests that fail: what id does the word ''b'' get, and what id did the test expect?'
+- Which number means 'unknown' in encode? Can a real word ever get that number in build_vocab?

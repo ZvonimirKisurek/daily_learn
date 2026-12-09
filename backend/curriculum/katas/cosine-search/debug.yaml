@@ -1,0 +1,13 @@
+title: 'Bug hunt: semantic search returns the wrong documents'
+symptom: |
+  From a teammate: "Single-vector `cosine` works and its tests pass, but the batch search ranks documents
+  strangely, and `normalize_rows` doesn't give rows of length 1. RAG answers got worse after my refactor."
+bug_lines:
+- 19
+explanation: |
+  `normalize_rows` computes the norm with `axis=0`, which is the length of each COLUMN. To scale every row to
+  length 1 you need each row's length: `np.linalg.norm(X, axis=1, keepdims=True)`, shape `(n, 1)`. Because the
+  column-norm array still broadcasts without an error, the code runs and silently returns wrong similarities.
+hints:
+- Only the matrix functions fail, the single-vector cosine passes. Which helper do all the failing tests share?
+- '`axis=0` collapses the rows (one value per column). Which axis gives one length per row?'

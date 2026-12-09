@@ -9,6 +9,11 @@ and the untouched starter fails, so a failing test always means "your code", nev
                                   starter/<mod>.py   what the learner downloads
                                   solution/<mod>.py  shown after a pass, or when the learner asks for it
                                   test_<mod>.py      the suite the learner runs: python -m pytest -v test_<mod>.py
+                                  debug.yaml         optional "bug hunt": a bug report, the bug's line(s), the explanation
+                                  debug/<mod>.py     the solution with ONE planted, realistic bug
+
+Two ways to do a kata: write it (starter -> tests pass), or debug it (app/curriculum/kata_debug.py: point at the bug,
+write the fix as a prompt; an AI applies only what the prompt says and the same tests decide).
 
 The learner runs the tests locally and pastes the `pytest -v` output; pytest_report parses it (code, not a model).
 """
@@ -53,8 +58,26 @@ class KataSpec(BaseModel):
         return self
 
 
+class DebugSpec(BaseModel):
+    """debug.yaml: the bug-hunt version of a kata."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(max_length=100)
+    symptom: str = Field(description="The bug report, as a teammate would write it")
+    bug_lines: list[int] = Field(min_length=1, max_length=3, description="1-based lines in debug/<mod>.py that hold the bug")
+    explanation: str = Field(description="Root cause and fix, shown after a pass or on request")
+    hints: list[str] = Field(min_length=2, max_length=3)
+
+
+class Debug(BaseModel):
+    spec: DebugSpec
+    code: str
+
+
 class Kata(BaseModel):
     spec: KataSpec
+    debug: Debug | None = None
     module: str
     starter: str
     solution: str
@@ -91,8 +114,18 @@ def load_kata(folder: Path) -> Kata:
     names = suite_test_names(test_code)
     if not 3 <= len(names) <= 8:
         raise ValueError(f"{folder.name}: {test.name} must have 3-8 top-level test_* functions, found {len(names)}")
+    debug = None
+    if (folder / "debug.yaml").is_file():
+        dspec = DebugSpec.model_validate(yaml.safe_load((folder / "debug.yaml").read_text()))
+        buggy = folder / "debug" / module
+        if not buggy.is_file():
+            raise ValueError(f"{folder.name}: debug.yaml needs debug/{module}")
+        code = buggy.read_text()
+        if max(dspec.bug_lines) > len(code.splitlines()):
+            raise ValueError(f"{folder.name}: bug_lines point past the end of debug/{module}")
+        debug = Debug(spec=dspec, code=code)
     return Kata(spec=spec, module=module, starter=starters[0].read_text(), solution=solution.read_text(),
-                test_path=test.name, test_code=test_code, test_names=names)
+                test_path=test.name, test_code=test_code, test_names=names, debug=debug)
 
 
 @lru_cache

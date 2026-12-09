@@ -16,7 +16,13 @@ that:
   starter/<mod>.py    what the learner downloads: signatures, docstrings, `raise NotImplementedError`
   solution/<mod>.py   the reference solution (shown after a pass, or when the learner asks for it)
   test_<mod>.py       the pytest suite the learner runs: `python -m pytest -v test_<mod>.py`
+  debug.yaml          optional bug hunt: title, symptom (a teammate's bug report), bug_lines, explanation, 2-3 hints
+  debug/<mod>.py      the solution with ONE planted bug on bug_lines (same line count; line 1 may differ)
 ```
+
+Debug mode (app/curriculum/kata_debug.py): the learner marks the bug line(s) and writes the fix as a prompt; an AI
+applies only that change, then the tests decide. Good planted bugs are the ones ML code really has: wrong `axis`,
+an array alias instead of a copy, a flipped sign, an ignored parameter, fitting on the test split.
 
 `level` is the AI-track level index in `levels.yaml`, `topic` is the 0-based index of the level topic it practises.
 `bridge` relates the Python idiom to Kotlin/Swift; `why` says where an AI engineer meets this at work.

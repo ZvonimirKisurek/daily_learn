@@ -1,0 +1,13 @@
+title: 'Bug hunt: computing a gradient moves the point'
+symptom: |
+  From a teammate: "Gradient descent starts at [0, 0], but afterwards `path[0]` is no longer [0, 0], and the
+  gradients are a little off. It's as if calling `gradient` changes the array I pass in."
+bug_lines:
+- 17
+explanation: |
+  `xp = x` does not copy: `xp` and `x` are the same array object, like two references to one `DoubleArray`.
+  `xp[i] += h` therefore changes `x` (and the caller's array), and the shift accumulates over the loop, so later partial
+  derivatives are taken at the wrong point. Both arrays must be copies: `xp, xm = x.copy(), x.copy()`.
+hints:
+- The test 'does not change its input' fails. Which line modifies an array in place?
+- In Python, `a = b` copies a reference, not the data. Which of xp and xm is a real copy?

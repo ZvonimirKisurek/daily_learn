@@ -3,11 +3,11 @@
 import { refresh } from "next/cache";
 import {
   adviseBitcoinBet, answerMath, postAuditReview, ApiError, checkBitcoinBet, checkReview, completeTask, getReviewReference, getTask, gradeReview, pulseBitcoin,
-  putRetro, revealKata, submitKata, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
+  putRetro, debugKata, revealKata, submitKata, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDetail, KataSubmitResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro,
+  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -272,6 +272,21 @@ export async function submitKataAction(id: string, testOutput: string): Promise<
   if (!testOutput.trim()) return { ok: false, error: "Paste the pytest output first." };
   try {
     const data = await submitKata(id, testOutput.slice(0, 30_000));
+    refresh();
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+/** Debug mode: the marked line(s) and the fix prompt. The backend has an AI apply only what the prompt says, then runs the tests. */
+export async function debugKataAction(id: string, markedLines: number[], prompt: string): Promise<ActionResult<KataDebugResult>> {
+  if (!KATA_ID.test(id) || id.length > 60) return { ok: false, error: "Invalid kata" };
+  const lines = [...new Set(markedLines)].filter((n) => Number.isInteger(n) && n > 0 && n < 1000);
+  if (lines.length < 1 || lines.length > 3) return { ok: false, error: "Mark 1 to 3 lines where you think the bug is." };
+  if (prompt.trim().length < 15) return { ok: false, error: "Write the fix prompt: where the bug is, why it is wrong, what to change." };
+  try {
+    const data = await debugKata(id, lines, prompt.trim().slice(0, 2000));
     refresh();
     return { ok: true, data };
   } catch (e) {

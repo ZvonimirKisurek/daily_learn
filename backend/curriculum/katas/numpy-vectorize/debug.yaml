@@ -1,0 +1,13 @@
+title: 'Bug hunt: scaled columns are not centred'
+symptom: |
+  From a teammate: "After `standardize`, the column stds are all 1, but the column means are way off zero,
+  and a constant column comes out as a big number instead of 0. The model trains badly on these features."
+bug_lines:
+- 9
+explanation: |
+  `X.mean()` with no `axis` averages over the whole matrix, giving one number for all columns. Each column must
+  be centred on its own mean: `X.mean(axis=0)` gives one mean per column (shape `(d,)`). The std line already uses
+  `axis=0`, which is why the stds looked right. Forgetting or mixing up `axis` is one of the most common NumPy bugs.
+hints:
+- 'The stds are right but the means are wrong: compare the line that computes the mean with the line that computes the std.'
+- What shape does `X.mean()` return, and what shape should one mean per column have?

@@ -1,0 +1,13 @@
+title: 'Bug hunt: the sample standard deviation is too small'
+symptom: |
+  From a teammate: "Population std matches NumPy, but when I ask for the sample std with `ddof=1`, our number is
+  smaller than `np.std(x, ddof=1)`. The confidence intervals in the report are too narrow."
+bug_lines:
+- 11
+explanation: |
+  The variance always divides by `n`, so the `ddof` argument is accepted but ignored. The sample variance divides
+  by `n - ddof` (Bessel's correction): `var = ((x - m) ** 2).sum() / (n - ddof)`. A parameter that is silently unused is a
+  classic review finding.
+hints:
+- Only the ddof=1 test fails. Where should `ddof` be used in mean_std?
+- 'Search the function for the word ddof: is it used anywhere after the signature?'
