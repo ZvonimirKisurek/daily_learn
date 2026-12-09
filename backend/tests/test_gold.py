@@ -400,3 +400,10 @@ def test_live_minute_turns_a_closed_bar_into_a_pending_trade(gold_db):
     got = live.new_signals(bars, np.zeros(0, np.int64), active, now)
     assert len(got) == 1 and got[0][2] == start + 2 * 3600 + 60
     assert live.new_signals(bars, np.zeros(0, np.int64), active, now + 60) == []  # only the minute that just closed
+
+
+def test_fred_key_is_redacted_from_logs():
+    from app.logsafe import redact
+
+    url = 'GET https://api.stlouisfed.org/fred/release/dates?release_id=50&api_key=cd1f0a10ffff&file_type=json "HTTP/1.1 200 OK"'
+    assert redact(url) == 'GET https://api.stlouisfed.org/fred/release/dates?release_id=50&api_key=<redacted>&file_type=json "HTTP/1.1 200 OK"'
