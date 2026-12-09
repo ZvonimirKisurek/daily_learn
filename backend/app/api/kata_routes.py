@@ -9,7 +9,7 @@
 
 Write mode never calls a model. Debug mode calls one, as a literal editor only; the pass is decided by code (marked line,
 patch size, the kata's tests in the sandbox). See app/curriculum/kata_debug.py.
-Progress lives in kata_progress (migration 23) and kata_debug_attempts (migration 24). Until they are applied every page
+Progress lives in kata_progress (migration 23) and kata_debug_attempts (migration 25). Until they are applied every page
 still works; progress is just not kept.
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ from app.mastery import pytest_report
 router = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
 
 _NO_TABLE = "Kata progress is not saved yet: apply migration 20261207000023_kata_progress.sql on the server."
-_NO_DEBUG_TABLE = "Debug attempts are not saved yet: apply migration 20261209000024_kata_debug.sql on the server."
+_NO_DEBUG_TABLE = "Debug attempts are not saved yet: apply migration 20261209000025_kata_debug.sql on the server."
 
 
 def _kata(kata_id: str) -> katas.Kata:

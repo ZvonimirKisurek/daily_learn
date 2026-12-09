@@ -8,7 +8,7 @@
 --   passed       : located AND applied AND every test passed AND the patch is small
 -- A pass also sets kata_progress.passed_at (the kata counts as done in either mode). Needs migration 23 first.
 -- Additive only; until it is applied the debug view still shows the bug, but checking a fix answers 503. Apply with:
---   docker exec -i mlearning-db-1 psql -U mlesprint -d mlesprint -1 -v ON_ERROR_STOP=1 < supabase/migrations/20261209000024_kata_debug.sql
+--   docker exec -i mlearning-db-1 psql -U mlesprint -d mlesprint -1 -v ON_ERROR_STOP=1 < supabase/migrations/20261209000025_kata_debug.sql
 create table if not exists public.kata_debug_attempts (
   id            uuid primary key default gen_random_uuid(),
   kata_id       text not null,
