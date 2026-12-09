@@ -407,3 +407,18 @@ def test_fred_key_is_redacted_from_logs():
 
     url = 'GET https://api.stlouisfed.org/fred/release/dates?release_id=50&api_key=cd1f0a10ffff&file_type=json "HTTP/1.1 200 OK"'
     assert redact(url) == 'GET https://api.stlouisfed.org/fred/release/dates?release_id=50&api_key=<redacted>&file_type=json "HTTP/1.1 200 OK"'
+
+
+def test_dukascopy_busy_is_retried(monkeypatch):
+    monkeypatch.setattr(gd.time, "sleep", lambda s: None)
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) <= 2:
+            return httpx.Response(503)
+        return httpx.Response(200, content=_bi5([(0, 2650_000, 2650_000, 2650_000, 2650_000, 1.0)]))
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert len(gd.dukascopy_day(http, "XAUUSD", date(2026, 3, 5))) == 1
+    assert len(calls) == 4  # BID: 503, 503, 200; ASK: 200
