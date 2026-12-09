@@ -61,7 +61,7 @@ celery -A app.celery_app worker -l info & celery -A app.celery_app beat -l info
 
 ```
 chapter "Check Your Understanding" ─┐
-primary source guiding question ────┼─► review cards ─► /review: answer from memory ─► (optional AI check) ─► grade ─► SM-2 schedule
+primary source guiding question ────┼─► review cards ─► /review: typed answer ─► AI check sets grade ─► SM-2 schedule
 week's core questions (teach-back) ─┘                                                                       │
                                                   cards due before today ──► 423 on new tasks ◄─────────────┘   (review gate)
 /retro on Sunday: teach-back answered + evidence per milestone + decision ──► unlocks next week                (retro gate)

@@ -313,6 +313,10 @@ async def test_overdue_reviews_lock_new_work_until_answered(client, db):
     assert ref["context"].startswith("Correct answer: ")  # the quiz's right answer and explanation, then the lesson
     check = (await client.post(f"/api/reviews/{due[0]['id']}/check", json={"answer": "PARTIAL because of norms"})).json()
     assert check["verdict"] == "partial" and check["suggested_grade"] == 2
+    # recall is enforced: no answer means "again" only, and a checked answer cannot be graded above verdict + 1
+    assert (await client.post(f"/api/reviews/{due[0]['id']}/grade", json={"grade": 3, "answer": "  "})).status_code == 422
+    too_kind = {"grade": 4, "answer": "PARTIAL because of norms", "feedback": {**check}}
+    assert (await client.post(f"/api/reviews/{due[0]['id']}/grade", json=too_kind)).status_code == 422
     for i, c in enumerate(due):
         g = (await client.post(f"/api/reviews/{c['id']}/grade", json={"grade": 3 if i else 1, "answer": "from memory"})).json()
         assert g["next_due"] == (TODAY + timedelta(days=1)).isoformat()
@@ -373,7 +377,7 @@ async def test_retro_requires_teachback_answers_and_evidence_for_every_milestone
     assert (await client.put(f"/api/retro/{week}", json=body)).status_code == 409
     # answer the teach-back cards and pretend the week is over
     for c in view["teachback"]:
-        await client.post(f"/api/reviews/{c['id']}/grade", json={"grade": 3})
+        await client.post(f"/api/reviews/{c['id']}/grade", json={"grade": 3, "answer": "from memory"})
     from app.mastery import queries as mq
     async with client.app.state.pool.connection() as conn:
         from app.config import get_settings

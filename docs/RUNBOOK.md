@@ -131,7 +131,7 @@ How it fits the learning path and the two tracks:
 
 | Piece | Where | What it does |
 |---|---|---|
-| Spaced review | `/review`, `app/mastery/srs.py` | Every chapter's "Check Your Understanding" questions, the primary source's guiding question and the week's core questions become cards. Answer from memory, optionally "Check with AI", then grade Again/Hard/Good/Easy (SM-2 schedules the next review). |
+| Spaced review | `/review`, `app/mastery/srs.py` | Every chapter's "Check Your Understanding" questions, the primary source's guiding question and the week's core questions become cards. A typed answer is required: the AI checks it against the source and proposes the grade (you may lower it, or raise it one step at most); "I don't know" shows the answer and grades Again. The API enforces both rules. Rounds of 15 cards (SM-2 schedules the next review). |
 | Gates | `REVIEW_GATE`, `RETRO_GATE` | Completing or submitting a task returns **423** while cards due before today are unanswered, or while last week's retrospective is missing. Reviews, retro and math are never gated. Suspend a bad card instead of disabling the gate. |
 | Weekly retrospective | `/retro` | Opens on Sunday. Needs every teach-back card answered, evidence (or "not done: why") for every milestone, a reflection and a decision. The decision, your most-lapsed cards and missed math topics are fed to next week's planner (`<learner_signals>`). |
 | Acceptance tests | practice page, `tools/mle_check.py` | Each lab ships a pytest suite proven passable against a hidden reference solution. Submissions need the `pytest -v` output; code counts PASSED tests and the task passes only if all pass. The reference solution is shown after a pass or the last attempt. |
