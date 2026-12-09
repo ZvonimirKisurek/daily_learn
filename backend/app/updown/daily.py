@@ -124,6 +124,13 @@ def text(s: Settings, p: dict, chat: str | None = None) -> str:
             lines.append(agents.summary_line(agents.report(7)))
         except Exception:  # noqa: BLE001 - migration 20 not applied yet
             pass
+        try:
+            from app.gold import agents as gold_agents
+            r = gold_agents.report(7)
+            if any(a["signals"] for a in r["agents"].values()):
+                lines.append(gold_agents.summary_line(r))
+        except Exception:  # noqa: BLE001 - gold migrations 24/26 not applied yet
+            pass
     if st is None or st["created_at"] < datetime.now(timezone.utc) - timedelta(hours=20):
         lines.append("What is your balance right now? Reply with just the number, for example 12.40.")
     else:

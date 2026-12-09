@@ -48,13 +48,14 @@ Reply with:
 - /pause, /resume: stop or restart pings
 - /shadow: how the bot's own (shadow) trades did; /stop and /go switch auto-trading off and on
 - /agents: the three shadow agents (pessimistic, realistic, optimistic) side by side
+- /gold: the three gold shadow agents (paper day trades on Gate XAU_USDT) and the latest gold study
 - /reset 20: start the bankroll fresh after a deposit or withdrawal
 - /users, /approve ID, /block ID: who else may use me
 - /fees: what guests owe you; /paid ID [amount] confirms a payment, /waive ID [amount] clears fees
 Anything else: ask me in plain words.
 
 PAPER signals come from a model that has not proven itself yet: practice only, no real money."""
-OWNER_ONLY = {"/shadow", "shadow", "/agents", "agents", "/stop", "stop trading", "/go", "go", "/users", "users"}
+OWNER_ONLY = {"/shadow", "shadow", "/agents", "agents", "/gold", "gold", "/stop", "stop trading", "/go", "go", "/users", "users"}
 GUEST_FEES = "- /fees, /pay, /paid <tx hash>: your fee ({rate:g}% of the profit on each winning bet) and how to pay it"
 DISCLAIMER = ("This is an experimental model, not financial advice. You place every bet yourself, with your own money: only bet "
               "what you can afford to lose. Polymarket is not allowed in every country; check yours.")
@@ -63,7 +64,7 @@ DISCLAIMER = ("This is an experimental model, not financial advice. You place ev
 def help_text(s: Settings, guest: bool) -> str:
     if not guest:
         return HELP
-    lines = [ln for ln in HELP.splitlines() if not ln.startswith(("- /shadow", "- /agents", "- /users", "- /fees"))]
+    lines = [ln for ln in HELP.splitlines() if not ln.startswith(("- /shadow", "- /agents", "- /gold", "- /users", "- /fees"))]
     if s.fees_enabled:
         at = next(i for i, ln in enumerate(lines) if ln.startswith("- /reset"))
         lines.insert(at + 1, GUEST_FEES.format(rate=s.fee_rate * 100))
@@ -348,6 +349,14 @@ def handle(s: Settings, text: str, now: datetime | None = None, chat: str | None
         from app.updown import agents, model
         ch = model.champion()
         return agents.report_text(agents.report(7), (ch["metrics"].get("profiles") if ch else None))
+    if t in ("/gold", "gold"):
+        from app.gold import agents as gold_agents
+        try:
+            return gold_agents.report_text(gold_agents.report(7), gold_agents.latest_study())
+        except psycopg.errors.UndefinedTable:
+            return "The gold agents are not set up yet: apply migrations 24 and 26 and start the gold container."
+        except psycopg.errors.UndefinedColumn:
+            return "The gold agents need migration 26 (gold_agents) applied."
     if m := re.fullmatch(rf"/?reset\s+{NUM}", t):
         st = bankroll.record(_num(m.group(1)), s, source="telegram", reset=True, note="reset from Telegram", chat=chat)
         return f"Fresh start: ${st['balance']:.2f}, all of it active, vault at $0. Your best is now ${st['peak']:.2f}."

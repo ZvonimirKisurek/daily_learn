@@ -77,12 +77,31 @@ def local_clock(t: np.ndarray, tz: ZoneInfo) -> tuple[np.ndarray, np.ndarray]:
 
 
 def ranges(b: Bars, n: int = 60) -> np.ndarray:
-    """Mean bid range of the last n bars, up to and including bar i: the per-minute volatility used to size stops."""
-    r = b.bh - b.bl
-    c = np.cumsum(np.r_[0.0, r])
-    i = np.arange(len(r))
+    """Mean absolute minute-to-minute change of the mid over the last n bars, up to and including bar i: the per-minute
+    volatility used to size thresholds and stops. Close-to-close on purpose: a minute's high-low depends on how many
+    ticks you saw (every tick in the history, one quote every few seconds live), its close does not. Jumps across a gap
+    in the data (daily break, weekend) are left out."""
+    mid = b.mid
+    d = np.zeros(len(mid))
+    ok = np.zeros(len(mid))
+    if len(mid) > 1:
+        same = np.diff(b.t) <= GAP_S
+        d[1:] = np.where(same, np.abs(np.diff(mid)), 0.0)
+        ok[1:] = same
+    cd, co = np.cumsum(np.r_[0.0, d]), np.cumsum(np.r_[0.0, ok])
+    i = np.arange(len(mid))
     lo = np.maximum(0, i + 1 - n)
-    return (c[i + 1] - c[lo]) / np.maximum(1, i + 1 - lo)
+    return (cd[i + 1] - cd[lo]) / np.maximum(1.0, co[i + 1] - co[lo])
+
+
+def spot_open(t: np.ndarray) -> np.ndarray:
+    """True where spot gold trades: Sunday 18:00 ET to Friday 17:00 ET, with a daily break 17:00-18:00 ET. Gate's
+    perpetual trades 24/7, but its weekend price has no real market behind it, and the history has no such minutes."""
+    minute, day = local_clock(np.asarray(t, dtype=np.int64), NY)
+    wd = (day + 3) % 7  # 1970-01-01 was a Thursday; 0 = Monday
+    brk = (minute >= 17 * 60) & (minute < 18 * 60)
+    closed = brk | (wd == 5) | ((wd == 4) & (minute >= 17 * 60)) | ((wd == 6) & (minute < 18 * 60))
+    return ~closed
 
 
 # ----------------------------------------------------------------------------------------------- signals
@@ -117,7 +136,7 @@ def _news(b: Bars, events: np.ndarray, p: dict, fade: bool) -> list[Signal]:
             continue
         move = b.mid[j] - b.mid[j0]
         vol = rng[j0]
-        if vol <= 0 or abs(move) < p["k"] * vol * 5:          # k x (5 minutes of normal range)
+        if vol <= 0 or abs(move) < p["k"] * vol * 10:         # k x (about 5 minutes of normal movement)
             continue
         side = int(np.sign(move)) * (-1 if fade else 1)
         out.append(Signal(j, side, p["stop_k"] * abs(move), p["hold"], news=p["wait"] <= NEWS_SLIP_MIN))
@@ -161,7 +180,7 @@ def breakout(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
         for i in after:
             if mid[i] > hi + buf or mid[i] < lo - buf:
                 side = 1 if mid[i] > hi + buf else -1
-                stop = min(hi - lo, 30 * rng[i]) if hi > lo else 30 * rng[i]
+                stop = min(hi - lo, 60 * rng[i]) if hi > lo else 60 * rng[i]
                 out.append(Signal(int(i), side, max(stop, 1e-6), p["hold"]))
                 break
     return out
@@ -179,12 +198,12 @@ def intraday_mom(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
         if not len(sig) or minute[idx[0]] < 18 * 60:  # the day's first bar must be its 18:00 ET open
             continue
         ret = mid[sig[0]] - mid[idx[0]]
-        if abs(ret) < p["k"] * rng[sig[0]] * 30:
+        if abs(ret) < p["k"] * rng[sig[0]] * 60:
             continue
         enter = idx[minute[idx] == p["enter"] - 1]  # decided at the close of the minute before the entry time
         if not len(enter) or enter[0] < sig[0]:
             continue
-        out.append(Signal(int(enter[0]), int(np.sign(ret)), 40 * rng[enter[0]], p["hold"]))
+        out.append(Signal(int(enter[0]), int(np.sign(ret)), 80 * rng[enter[0]], p["hold"]))
     return out
 
 
@@ -198,7 +217,7 @@ def session(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
     rng = ranges(b)
     out = []
     for i in np.flatnonzero(minute == start):  # decided on the session's first bar, entered on the next
-        out.append(Signal(int(i), p["side"], 60 * rng[i], hold))
+        out.append(Signal(int(i), p["side"], 120 * rng[i], hold))
     return out
 
 

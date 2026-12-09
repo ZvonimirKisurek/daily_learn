@@ -11,7 +11,8 @@ For every rule (app/gold/rules.py) and every venue:
 Every number is out of sample. "mid" is what a rule shows on a chart; "net" is what an account would keep.
 
 A rule is a CANDIDATE only with all of: >= 50 test trades, net > 0 per trade with t >= 2, >= 55% of months positive,
-and still net > 0 with costs 1.5x. A candidate then has to repeat it in the live shadow book (>= 30 trades on Gate's
+still net > 0 with costs 1.5x, and net > 0 in BOTH halves of the test period (with ~30 rule/venue rows tested, one
+can pass t >= 2 by luck; an edge that is real should not live in one lucky stretch). A candidate then has to repeat it in the live shadow book (>= 30 trades on Gate's
 real quotes) before real money is even discussed, and real money needs the owner's explicit yes.
 """
 from __future__ import annotations
@@ -70,10 +71,20 @@ def cost_stress(trades: list[gr.Trade], factor: float = 1.5) -> float:
     return float(np.mean([t.mid - factor * (t.mid - t.net) for t in trades]))
 
 
-def verdict(st: dict, stressed: float) -> str:
+def halves_positive(trades: list[gr.Trade]) -> bool:
+    """Net > 0 in the first half of the trades AND in the second half (by time)."""
+    if len(trades) < 2:
+        return False
+    ts = sorted(trades, key=lambda t: t.entry_t)
+    h = len(ts) // 2
+    return sum(t.net for t in ts[:h]) > 0 and sum(t.net for t in ts[h:]) > 0
+
+
+def verdict(st: dict, stressed: float, stable: bool = True) -> str:
     if st.get("n", 0) < GATE["min_n"]:
         return "too few trades to judge"
-    ok = st["net_avg"] > 0 and st["t_stat"] >= GATE["min_t"] and st["months_positive"] >= GATE["min_months_pos"] and stressed > 0
+    ok = (st["net_avg"] > 0 and st["t_stat"] >= GATE["min_t"] and st["months_positive"] >= GATE["min_months_pos"]
+          and stressed > 0 and stable)
     if ok:
         return "CANDIDATE: profitable out of sample; must now repeat in the live shadow book"
     if st["mid_t"] >= 2 and st["net_avg"] <= 0:
@@ -164,7 +175,7 @@ def ml_trades(b: gd.Bars, X: np.ndarray, cols: list[int], test_months: list[int]
         ll_base += list(-(yt * np.log(base) + (1 - yt) * np.log(1 - base)))
         for i, pi in zip(dec[te], p):
             if abs(pi - 0.5) >= threshold:
-                sigs.append(gr.Signal(int(i), 1 if pi > 0.5 else -1, 40 * rng[i], ML_HOLD))
+                sigs.append(gr.Signal(int(i), 1 if pi > 0.5 else -1, 80 * rng[i], ML_HOLD))
     out = {"logloss": round(float(np.mean(ll_model)), 5) if ll_model else None,
            "logloss_base": round(float(np.mean(ll_base)), 5) if ll_base else None}
     for vname, v in venues.items():
@@ -191,7 +202,7 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
                 st = gr.stats(trades)
                 stressed = cost_stress(trades)
                 rows.append({"rule": name, "venue": vname, "kind": kind, **st, "net_cost_x1.5": round(stressed, 3),
-                             "verdict": verdict(st, stressed),
+                             "verdict": verdict(st, stressed, halves_positive(trades)),
                              "params": rule.default if kind == "pre-registered" else (picks[-1]["params"] if picks else None),
                              "picks": picks if kind == "walk-forward" else None})
     ml = []
@@ -209,8 +220,15 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
                 st = gr.stats(r[vname])
                 stressed = cost_stress(r[vname])
                 ml.append({"rule": f"ml {label}", "venue": vname, "kind": "walk-forward", **st, "net_cost_x1.5": round(stressed, 3),
-                           "verdict": verdict(st, stressed), "logloss": r["logloss"], "logloss_base": r["logloss_base"]})
-    return {"rules": rows, "ml": ml}
+                           "verdict": verdict(st, stressed, halves_positive(r[vname])), "logloss": r["logloss"], "logloss_base": r["logloss_base"]})
+    from app.gold import agents as ag
+    pre = [{"rule": n, "params": rule.default} for n, (_, rule) in gr.RULES.items()]
+    test = b.slice(int(np.searchsorted(b.t, t_first - 2 * 86400)), len(b))  # the rules look back at most ~1 day
+    replay = {name: {rule: st for rule, st in by.items()} for name, by in ag.replay(test, events, pre, since=t_first).items()}
+    cands = [x for x in rows + ml if x["verdict"].startswith("CANDIDATE")]
+    summary = (f"{len(cands)} candidate(s): " + ", ".join(f"{c['rule']} on {c['venue']} ({c['kind']})" for c in cands)
+               if cands else "nothing survives costs out of sample")
+    return {"rules": rows, "ml": ml, "agents": replay, "verdict": summary}
 
 
 def spreads(b: gd.Bars) -> dict:
@@ -300,8 +318,11 @@ def report_text(r: dict) -> str:
         if row["venue"] == "gate" and row.get("logloss"):
             lines.append(f"  {row['rule']}: log loss {row['logloss']} vs coin-flip base {row['logloss_base']}"
                          f" ({'better' if row['logloss'] < row['logloss_base'] else 'no better'})")
+    if r.get("agents"):
+        lines += ["", "The three shadow agents replayed on the pre-registered rules (Gate, USD per oz per trade, net):"]
+        for name, by in r["agents"].items():
+            lines.append(f"  {name:<12}" + "  ".join(f"{k} {v['net_avg']:+.2f} ({v['n']})" if v.get("n") else f"{k} -" for k, v in by.items()))
     cands = [x for x in r["rules"] + r.get("ml", []) if x["verdict"].startswith("CANDIDATE")]
-    lines += ["", "Verdict: " + (f"{len(cands)} candidate(s): " + ", ".join(f"{c['rule']} ({c['venue']}, {c['kind']})" for c in cands)
-                                 + ". Next: the live shadow book on Gate quotes must confirm them (>= 30 trades)."
-                                 if cands else "nothing survives costs out of sample. Do not trade real money; keep the shadow book running.")]
+    lines += ["", "Verdict: " + (r.get("verdict", "") + ". Next: the live shadow agents on Gate quotes must confirm them (>= 30 trades)."
+                                 if cands else "nothing survives costs out of sample. Do not trade real money; keep the shadow agents running.")]
     return "\n".join(lines)
