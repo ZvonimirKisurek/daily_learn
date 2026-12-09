@@ -26,7 +26,7 @@ anti-hallucination design and the honesty of the measurements. Questions for rev
 >   axis, aliasing, sign error, data leakage...) and a teammate's bug report. The learner clicks the bug line(s) and writes
 >   the fix as a prompt; a "literal editor" model applies only that change (and refuses vague prompts), the kata's tests run
 >   in the sandbox, and code decides: right line marked + change applied + at most 8 lines changed + all tests pass.
->   Attempts are kept (migration 24, `kata_debug_attempts`).
+>   Attempts are kept (migration 25, `kata_debug_attempts`).
 
 ## 1. What it is, and who it is for
 
