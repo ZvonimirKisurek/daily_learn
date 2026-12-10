@@ -33,12 +33,15 @@ from app.api.schemas import (
     RetroIn,
     RetroOut,
     ReviewCardOut,
+    ReviewQuizAnswerIn,
+    ReviewQuizAnswerOut,
+    ReviewQuizOut,
     ReviewReferenceOut,
     SuspendIn,
 )
 from app.curriculum import prompts
 from app.curriculum.errors import LLMBudgetExceeded, LLMError
-from app.curriculum.schemas import GroundingContext, RecallCheck
+from app.curriculum.schemas import GroundingContext, RecallCheck, RecallQuiz
 from app.mastery import queries as mq
 from app.mastery import srs
 
@@ -99,6 +102,57 @@ async def review_check(card_id: UUID, body: RecallIn, pool: Pool, cfg: Cfg, llm:
     except (LLMError, openai.OpenAIError) as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"the checker failed ({exc.__class__.__name__}); grade yourself against the reference") from None
     return {**out.model_dump(), "suggested_grade": srs.grade_from_verdict(out.verdict)}
+
+
+async def _quiz(pool, cfg, llm, card_id: UUID) -> tuple[dict, dict]:
+    """(card row, quiz dict): the cached quiz, or a freshly generated one (cached when migration 27 is applied)."""
+    async with pool.connection() as conn:
+        row = await mq.card(conn, card_id, with_context=True)
+        try:
+            quiz = await mq.cached_quiz(conn, card_id) if row else None
+        except mq.Rejected as exc:
+            _raise(exc)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "card not found")
+    if quiz is None:
+        try:
+            out: RecallQuiz = await run_in_threadpool(
+                llm.generate, system=prompts.QUIZ_SYSTEM, user=prompts.build_quiz_prompt(row["prompt"], row["context"]),
+                output_model=RecallQuiz, grounding=GroundingContext(frozenset(), frozenset()), temperature=cfg.temp_quiz)
+        except LLMBudgetExceeded as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"AI budget reached: {exc}. Answer in your own words instead.") from None
+        except (LLMError, openai.OpenAIError) as exc:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"could not write the quiz ({exc.__class__.__name__}); answer in your own words") from None
+        async with pool.connection() as conn:
+            await mq.save_quiz(conn, card_id, out.model_dump())
+            quiz = await mq.cached_quiz(conn, card_id)  # a concurrent request may have saved first: use the stored one
+    return row, quiz
+
+
+@router.get("/reviews/{card_id}/quiz", response_model=ReviewQuizOut)
+async def review_quiz(card_id: UUID, pool: Pool, cfg: Cfg, llm: Annotated[object, Depends(get_llm)]):
+    """A quick question (multiple choice or true/false) for this card. The variant rotates with reps + lapses, so a card
+    you missed comes back as a different question. The answer is not sent: choose, then the server marks it."""
+    row, quiz = await _quiz(pool, cfg, llm, card_id)
+    variant = (row["reps"] + row["lapses"]) % len(quiz["items"])
+    item = quiz["items"][variant]
+    return {"variant": variant, "kind": item["kind"], "question": item["question"], "options": item["options"]}
+
+
+@router.post("/reviews/{card_id}/quiz", response_model=ReviewQuizAnswerOut)
+async def review_quiz_answer(card_id: UUID, body: ReviewQuizAnswerIn, pool: Pool, cfg: Cfg, llm: Annotated[object, Depends(get_llm)]):
+    """Mark the choice and schedule the card: right = good (3), wrong = again (1, back later this session)."""
+    _, quiz = await _quiz(pool, cfg, llm, card_id)
+    if body.variant >= len(quiz["items"]) or body.choice >= len(quiz["items"][body.variant]["options"]):
+        raise HTTPException(422, "no such question or option")
+    item = quiz["items"][body.variant]
+    correct = body.choice == item["answer"]
+    grade = 3 if correct else 1
+    async with pool.connection() as conn:
+        out = await mq.grade_card(conn, card_id, grade, f"[quiz] {item['options'][body.choice]}",
+                                  {"quiz": item, "choice": body.choice, "correct": correct}, _today(cfg))
+    return {"correct": correct, "answer": item["answer"], "explanation": item["explanation"], "grade": grade,
+            "next_due": out["next_due"], "remaining_due": out["remaining_due"]}
 
 
 @router.post("/reviews/{card_id}/grade", response_model=GradeOut)

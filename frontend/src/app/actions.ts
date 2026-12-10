@@ -2,12 +2,12 @@
 
 import { refresh } from "next/cache";
 import {
-  adviseBitcoinBet, answerMath, postAuditReview, ApiError, checkBitcoinBet, checkReview, completeTask, getReviewReference, getTask, gradeReview, pulseBitcoin,
+  adviseBitcoinBet, answerMath, postAuditReview, ApiError, checkBitcoinBet, answerReviewQuiz, checkReview, completeTask, getReviewQuiz, getReviewReference, getTask, gradeReview, pulseBitcoin,
   putRetro, debugKata, revealKata, submitKata, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro,
+  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuiz, ReviewQuizResult,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -224,6 +224,25 @@ export async function gradeReviewAction(cardId: string, grade: number, answer: s
   if (![1, 2, 3, 4].includes(grade)) return { ok: false, error: "Invalid grade" };
   try {
     return { ok: true, data: await gradeReview(cardId, grade, answer.slice(0, 4000), feedback) };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+export async function reviewQuizAction(cardId: string): Promise<ActionResult<ReviewQuiz>> {
+  if (!UUID.test(cardId)) return { ok: false, error: "Invalid card id" };
+  try {
+    return { ok: true, data: await getReviewQuiz(cardId) };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+/** Marked and scheduled by the server (right = good, wrong = again). */
+export async function answerReviewQuizAction(cardId: string, variant: number, choice: number): Promise<ActionResult<ReviewQuizResult>> {
+  if (!UUID.test(cardId) || !Number.isInteger(variant) || !Number.isInteger(choice)) return { ok: false, error: "Invalid answer" };
+  try {
+    return { ok: true, data: await answerReviewQuiz(cardId, variant, choice) };
   } catch (e) {
     return { ok: false, error: message(e) };
   }

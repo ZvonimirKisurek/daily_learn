@@ -14,11 +14,11 @@ export default function ReviewPage() {
     <div className="mx-auto max-w-3xl">
       <header className="mb-8">
         <div className="eyebrow mb-3 flex items-center gap-2 !text-violet"><BrainCircuit className="size-3.5" /> Spaced review</div>
-        <h1 className="text-4xl font-semibold tracking-tight"><span className="gradient-text">Recall, then check</span></h1>
+        <h1 className="text-4xl font-semibold tracking-tight"><span className="gradient-text">Quiz yourself, then learn</span></h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
           Questions from your chapters, primary sources and weekly teach-back, scheduled at growing intervals. Retrieving an answer from
-          memory is what builds durable knowledge; rereading only feels like it does. Type a short answer, the AI checks it and sets the grade.
-          Short rounds of 15; overdue cards lock new work until they are answered.
+          memory is what builds durable knowledge; rereading only feels like it does. Each card is a quick quiz (multiple choice or
+          true/false) with the explanation right after. Rounds of 15; overdue cards lock new work until they are answered.
         </p>
       </header>
       <Suspense fallback={<Skeleton className="h-96 rounded-2xl" />}><Session /></Suspense>

@@ -686,6 +686,28 @@ class RecallOut(BaseModel):
     suggested_grade: int = Field(ge=1, le=4)
 
 
+class ReviewQuizOut(BaseModel):
+    """One quick question for a due card. The right answer stays on the server until you choose."""
+    variant: int
+    kind: Literal["mcq", "true_false"]
+    question: str
+    options: list[str]
+
+
+class ReviewQuizAnswerIn(BaseModel):
+    variant: int = Field(ge=0, le=9)
+    choice: int = Field(ge=0, le=3)
+
+
+class ReviewQuizAnswerOut(BaseModel):
+    correct: bool
+    answer: int
+    explanation: str
+    grade: int
+    next_due: date
+    remaining_due: int
+
+
 class GradeIn(BaseModel):
     grade: int = Field(ge=1, le=4, description="1 again, 2 hard, 3 good, 4 easy")
     answer: str = Field(default="", max_length=4000)

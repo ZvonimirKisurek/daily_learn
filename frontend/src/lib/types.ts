@@ -292,6 +292,8 @@ export interface ReviewCard {
   id: string; source: CardSource; skill_slug: string; prompt: string; due_on: string; reps: number; lapses: number;
   interval_days: number; ease: number; task_id: string | null; week_start: string | null; last_reviewed_at: string | null; has_reference: boolean;
 }
+export interface ReviewQuiz { variant: number; kind: "mcq" | "true_false"; question: string; options: string[] }
+export interface ReviewQuizResult { correct: boolean; answer: number; explanation: string; grade: number; next_due: string; remaining_due: number }
 export interface RecallCheck { verdict: "correct" | "partial" | "incorrect"; missing_points: string[]; model_answer: string; feedback: string; suggested_grade: number }
 export interface GradeResult { card: ReviewCard; next_due: string; remaining_due: number }
 
