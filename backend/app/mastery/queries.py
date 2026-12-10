@@ -150,7 +150,7 @@ async def retro_view(conn: AsyncConnection, cfg: Settings, week_start: date, tod
     times = sorted(t["completed_at"] for t in done)
     bursts = sum(1 for i in range(len(times) - 2) if times[i + 2] - times[i] <= timedelta(minutes=10))
     teach = await (await conn.execute(
-        """select c.id, c.prompt, c.due_on, exists(select 1 from review_log l where l.card_id=c.id) as answered
+        """select c.id, c.prompt, c.due_on, exists(select 1 from review_log l where l.card_id=c.id and length(trim(l.answer)) >= 3) as answered
            from review_cards c where c.source='teachback' and c.week_start=%s order by c.created_at""", (week_start,))).fetchall()
     math = await (await conn.execute(
         "select count(*) as n, count(*) filter (where correct) as correct from math_attempts where day between %s and %s",

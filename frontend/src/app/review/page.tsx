@@ -17,7 +17,8 @@ export default function ReviewPage() {
         <h1 className="text-4xl font-semibold tracking-tight"><span className="gradient-text">Recall, then check</span></h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
           Questions from your chapters, primary sources and weekly teach-back, scheduled at growing intervals. Retrieving an answer from
-          memory is what builds durable knowledge; rereading only feels like it does. Overdue cards lock new work until they are answered.
+          memory is what builds durable knowledge; rereading only feels like it does. Type a short answer, the AI checks it and sets the grade.
+          Short rounds of 15; overdue cards lock new work until they are answered.
         </p>
       </header>
       <Suspense fallback={<Skeleton className="h-96 rounded-2xl" />}><Session /></Suspense>
@@ -26,7 +27,7 @@ export default function ReviewPage() {
 }
 
 async function Session() {
-  const [[cards, err], [mastery]] = await Promise.all([attempt(getReviews(50)), attempt(getMastery())]);
+  const [[cards, err], [mastery]] = await Promise.all([attempt(getReviews(15)), attempt(getMastery())]);
   if (!cards) return <ApiProblem error={err} />;
   return (
     <>
@@ -36,7 +37,7 @@ async function Session() {
           {mastery.reviews.retention_30d === null ? "–" : `${Math.round(mastery.reviews.retention_30d * 100)}%`}
         </p>
       )}
-      <ReviewSession initial={cards} />
+      <ReviewSession key={cards.map((c) => c.id).join()} initial={cards} />{/* remount on "another round" */}
     </>
   );
 }

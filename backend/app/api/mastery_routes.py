@@ -42,6 +42,8 @@ from app.curriculum.schemas import GroundingContext, RecallCheck
 from app.mastery import queries as mq
 from app.mastery import srs
 
+MIN_ANSWER_CHARS = 3  # same floor as RecallIn
+
 router = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
 
 
@@ -101,7 +103,15 @@ async def review_check(card_id: UUID, body: RecallIn, pool: Pool, cfg: Cfg, llm:
 
 @router.post("/reviews/{card_id}/grade", response_model=GradeOut)
 async def review_grade(card_id: UUID, body: GradeIn, conn: Conn, cfg: Cfg):
-    """Record one review and schedule the next (SM-2). Grading the same card twice in a day simply reschedules it."""
+    """Record one review and schedule the next (SM-2). Grading the same card twice in a day simply reschedules it.
+
+    Recall is enforced, not optional: anything above "again" needs an answer written from memory, and when the AI checked
+    that answer the grade can be at most one step above its verdict (so "partial" can never become "easy")."""
+    if body.grade > 1 and len(body.answer.strip()) < MIN_ANSWER_CHARS:
+        raise HTTPException(422, "write your answer from memory first; with no answer the only grade is 'again'")
+    verdict = (body.feedback or {}).get("verdict")
+    if verdict in ("correct", "partial", "incorrect") and body.grade > srs.grade_from_verdict(verdict) + 1:
+        raise HTTPException(422, f"the check judged this answer '{verdict}'; that grade is too generous")
     out = await mq.grade_card(conn, card_id, body.grade, body.answer, body.feedback, _today(cfg))
     if out is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "card not found")
