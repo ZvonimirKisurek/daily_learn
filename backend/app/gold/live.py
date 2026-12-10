@@ -177,6 +177,9 @@ class Live:
     def alert(self, events: list[dict]) -> None:
         if not self.bot:
             return
+        from app.assistant import get_state
+        if get_state("gold_muted") or get_state("paused"):
+            return
         for e in events:
             if e["agent"] != ag.PINGS:
                 continue

@@ -88,6 +88,24 @@ def _stake(s: Settings, best: dict, active: float) -> dict:
     return {"stake": rec["cost"] if rec["action"] in ("BUY_YES", "BUY_NO") else 0.0, "advice": rec["reason"], "multiplier": round(1 / best["cost"], 3)}
 
 
+def agents_report() -> list[str]:
+    """The owner's morning report on every shadow agent, BTC and gold (each part skipped if its tables are missing)."""
+    out = []
+    try:
+        from app.updown import agents
+        ch = md.champion()
+        out.append("\n" + agents.report_text(agents.report(7), (ch["metrics"].get("profiles") if ch else None)))
+    except Exception:  # noqa: BLE001 - migration 20 not applied yet
+        log.warning("BTC agents report failed", exc_info=True)
+    try:
+        from app.gold import agents as gold_agents
+        study = gold_agents.latest_study()
+        out.append("\n" + gold_agents.report_text(gold_agents.report(7), {"verdict": study.get("verdict")} if study else None))
+    except Exception:  # noqa: BLE001 - gold migrations 24/26 not applied yet
+        log.warning("gold agents report failed", exc_info=True)
+    return out
+
+
 def text(s: Settings, p: dict, chat: str | None = None) -> str:
     """The morning message, for the owner (chat None) or another Telegram user (stake and bankroll from their ledger)."""
     st = bankroll.latest(chat)
@@ -119,18 +137,7 @@ def text(s: Settings, p: dict, chat: str | None = None) -> str:
             lines.append(autotrade.summary_text(s))
         except Exception:  # noqa: BLE001 - migration 16 not applied yet
             pass
-        try:
-            from app.updown import agents
-            lines.append(agents.summary_line(agents.report(7)))
-        except Exception:  # noqa: BLE001 - migration 20 not applied yet
-            pass
-        try:
-            from app.gold import agents as gold_agents
-            r = gold_agents.report(7)
-            if any(a["signals"] for a in r["agents"].values()):
-                lines.append(gold_agents.summary_line(r))
-        except Exception:  # noqa: BLE001 - gold migrations 24/26 not applied yet
-            pass
+        lines += agents_report()
     if st is None or st["created_at"] < datetime.now(timezone.utc) - timedelta(hours=20):
         lines.append("What is your balance right now? Reply with just the number, for example 12.40.")
     else:

@@ -49,13 +49,14 @@ Reply with:
 - /shadow: how the bot's own (shadow) trades did; /stop and /go switch auto-trading off and on
 - /agents: the three shadow agents (pessimistic, realistic, optimistic) side by side
 - /gold: the three gold shadow agents (paper day trades on Gate XAU_USDT) and the latest gold study
+- /mute, /unmute: stop or restart the BTC signal pings and shadow-trade results (the 9:00 report still comes); /mute gold, /unmute gold for the gold pings
 - /reset 20: start the bankroll fresh after a deposit or withdrawal
 - /users, /approve ID, /block ID: who else may use me
 - /fees: what guests owe you; /paid ID [amount] confirms a payment, /waive ID [amount] clears fees
 Anything else: ask me in plain words.
 
 PAPER signals come from a model that has not proven itself yet: practice only, no real money."""
-OWNER_ONLY = {"/shadow", "shadow", "/agents", "agents", "/gold", "gold", "/stop", "stop trading", "/go", "go", "/users", "users"}
+OWNER_ONLY = {"/shadow", "shadow", "/agents", "agents", "/gold", "gold", "/mute", "/unmute", "/mute gold", "/unmute gold", "/stop", "stop trading", "/go", "go", "/users", "users"}
 GUEST_FEES = "- /fees, /pay, /paid <tx hash>: your fee ({rate:g}% of the profit on each winning bet) and how to pay it"
 DISCLAIMER = ("This is an experimental model, not financial advice. You place every bet yourself, with your own money: only bet "
               "what you can afford to lose. Polymarket is not allowed in every country; check yours.")
@@ -64,7 +65,7 @@ DISCLAIMER = ("This is an experimental model, not financial advice. You place ev
 def help_text(s: Settings, guest: bool) -> str:
     if not guest:
         return HELP
-    lines = [ln for ln in HELP.splitlines() if not ln.startswith(("- /shadow", "- /agents", "- /gold", "- /users", "- /fees"))]
+    lines = [ln for ln in HELP.splitlines() if not ln.startswith(("- /shadow", "- /agents", "- /gold", "- /mute", "- /users", "- /fees"))]
     if s.fees_enabled:
         at = next(i for i, ln in enumerate(lines) if ln.startswith("- /reset"))
         lines.insert(at + 1, GUEST_FEES.format(rate=s.fee_rate * 100))
@@ -101,10 +102,12 @@ def set_user(chat: str, status: str, name: str | None = None, username: str | No
                      (str(chat), name, username, status, status, name, username))
 
 
-def recipients(s: Settings) -> list[tuple[str, str | None]]:
+def recipients(s: Settings, signals: bool = False) -> list[tuple[str, str | None]]:
     """Who gets pings right now: (Telegram chat, ledger key) for the owner and every approved user who has not paused.
-    The owner's ledger key is None (the ledger the website shares); a guest's is their chat id."""
-    out = [] if not s.telegram_chat_id or get_state("paused") else [(str(s.telegram_chat_id), None)]
+    The owner's ledger key is None (the ledger the website shares); a guest's is their chat id. signals=True: a BTC
+    signal ping or its follow-up, which the owner can mute with /mute while still getting the morning report."""
+    owner_off = get_state("paused") or (signals and get_state("btc_muted"))
+    out = [] if not s.telegram_chat_id or owner_off else [(str(s.telegram_chat_id), None)]
     for u in users():
         if (u["status"] == "active" and u["chat_id"] != str(s.telegram_chat_id) and not get_state(_key("paused", u["chat_id"]))
                 and not fees.signals_paused(s, u["chat_id"])):
@@ -145,10 +148,10 @@ class Bot:
         if to:
             self.send(to, text)
 
-    def _each(self, make) -> int:
+    def _each(self, make, signals: bool = False) -> int:
         """Send make(chat, ledger) to every current recipient; one user who blocked the bot must not stop the others."""
         n = 0
-        for chat, ledger in recipients(self.s):
+        for chat, ledger in recipients(self.s, signals):
             try:
                 text = make(chat, ledger)
                 if text:
@@ -172,7 +175,7 @@ class Bot:
             if p.get("proven"):
                 set_state(_key("pending", ledger), {k: p[k] for k in ("id", "slug", "side", "cost", "stake", "end", "label")} | {"kind": "updown"})
             return text if ledger is None else live.signal_text(p)
-        return self._each(make)
+        return self._each(make, signals=True)
 
     def updates(self, offset: int | None, timeout: int = 25) -> list[dict]:
         r = self.http.get(f"{self.base}/getUpdates", params={"timeout": timeout, **({"offset": offset} if offset else {})}, timeout=timeout + 10)
@@ -349,6 +352,15 @@ def handle(s: Settings, text: str, now: datetime | None = None, chat: str | None
         from app.updown import agents, model
         ch = model.champion()
         return agents.report_text(agents.report(7), (ch["metrics"].get("profiles") if ch else None))
+    if t in ("/mute", "/unmute", "/mute gold", "/unmute gold"):
+        on = t.startswith("/mute")
+        if t.endswith("gold"):
+            set_state("gold_muted", True if on else None)
+            return ("Gold pings muted. The agents keep trading on paper; see /gold and the 9:00 report." if on
+                    else "Gold pings are back on.")
+        set_state("btc_muted", True if on else None)
+        return ("BTC signal pings and shadow-trade results muted. The agents keep trading on paper, and the 9:00 report "
+                "still comes. /unmute turns the pings back on." if on else "BTC signal pings are back on.")
     if t in ("/gold", "gold"):
         from app.gold import agents as gold_agents
         try:
@@ -422,7 +434,7 @@ def on_resolved(s: Settings, slug: str, outcome: str, label: str, notify) -> Non
         kind = "Signal" if g["proven"] else "Paper signal"
         text = (f"{kind} {g['side'].upper()} for {label}: {'right' if won else 'wrong'} "
                 f"({'+' + format(1 / float(g['price']) - 1, '.2f') if won else '-1.00'} per $1).")
-        for chat, ledger in recipients(s):
+        for chat, ledger in recipients(s, signals=True):
             if ledger not in by_chat:
                 notify(text, chat=chat)
 

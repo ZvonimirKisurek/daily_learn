@@ -422,3 +422,54 @@ def test_dukascopy_busy_is_retried(monkeypatch):
     http = httpx.Client(transport=httpx.MockTransport(handler))
     assert len(gd.dukascopy_day(http, "XAUUSD", date(2026, 3, 5))) == 1
     assert len(calls) == 4  # BID: 503, 503, 200; ASK: 200
+
+
+@pytest.mark.integration
+def test_mute_btc_pings_keeps_the_morning_report(gold_db):
+    from app import assistant
+    from app.config import Settings
+
+    with psycopg.connect(gold_db, autocommit=True) as conn:
+        conn.execute("truncate assistant_state, bot_users")
+    s = Settings(telegram_chat_id="42")
+    assert "muted" in assistant.handle(s, "/mute")
+    assert assistant.recipients(s, signals=True) == [] and [c for c, _ in assistant.recipients(s)] == ["42"]
+    assert assistant.handle(s, "/mute", chat="555") == "Only the owner can do that."
+    assert "back on" in assistant.handle(s, "/unmute")
+    assert [c for c, _ in assistant.recipients(s, signals=True)] == ["42"]
+    assert "Gold pings muted" in assistant.handle(s, "/mute gold") and assistant.get_state("gold_muted") is True
+
+
+@pytest.mark.integration
+def test_gold_pings_respect_mute(gold_db):
+    from app import assistant
+    from app.config import Settings
+    from app.gold import live
+
+    sent = []
+
+    class Bot:
+        def notify(self, text, chat=None):
+            sent.append(text)
+
+    lv = live.Live.__new__(live.Live)
+    lv.s, lv.bot = Settings(), Bot()
+    ev = [{"agent": "realistic", "rule": "session", "side": 1, "event": "time", "entry": 1.0, "price": 2.0, "pnl": 1.0},
+          {"agent": "optimistic", "rule": "session", "side": 1, "event": "time", "entry": 1.0, "price": 2.0, "pnl": 1.0}]
+    assistant.set_state("gold_muted", None)
+    lv.alert(ev)
+    assert len(sent) == 1  # realistic agent only
+    assistant.set_state("gold_muted", True)
+    lv.alert(ev)
+    assert len(sent) == 1
+    assistant.set_state("gold_muted", None)
+
+
+@pytest.mark.integration
+def test_morning_report_has_every_btc_and_gold_agent(gold_db):
+    from app.updown import daily
+
+    parts = daily.agents_report()
+    text = "\n".join(parts)
+    assert "Shadow agents" in text and "Gold shadow agents" in text
+    assert "PESSIMISTIC" in text and "OPTIMISTIC" in text
