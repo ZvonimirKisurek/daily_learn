@@ -164,7 +164,9 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
 
           {gaveUp && (
             <div className="mt-6 flex items-center justify-between gap-3">
-              <p className="text-sm text-muted-foreground">Read the answer, then move on. This card comes back later this session.</p>
+              <p className="text-sm text-muted-foreground">
+                {card.has_reference ? "Read the answer, then move on." : "No source is stored for this card: open the chapter, or suspend it if it is low value."} It comes back later this session.
+              </p>
               <Button onClick={() => grade(1)} disabled={pending} autoFocus>Next <ArrowRight /></Button>
             </div>
           )}

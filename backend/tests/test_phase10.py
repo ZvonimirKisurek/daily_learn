@@ -373,6 +373,9 @@ async def test_retro_requires_teachback_answers_and_evidence_for_every_milestone
     view = (await client.get(f"/api/retro/{week}")).json()
     assert len(view["teachback"]) == 3 and not view["can_submit"]
     assert any("teach-back" in b for b in view["blockers"])
+    # "I don't know" (no answer) does not count as answering a teach-back question
+    await client.post(f"/api/reviews/{view['teachback'][0]['id']}/grade", json={"grade": 1})
+    assert not (await client.get(f"/api/retro/{week}")).json()["teachback"][0]["answered"]
     body = {"milestone_evidence": [], "reflection": "x" * 60, "decision": "keep going as planned"}
     assert (await client.put(f"/api/retro/{week}", json=body)).status_code == 409
     # answer the teach-back cards and pretend the week is over
