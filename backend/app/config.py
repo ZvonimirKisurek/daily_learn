@@ -172,9 +172,8 @@ class Settings(BaseSettings):
 
     # --- Gold (XAU/USD) intraday research + shadow book (app/gold). PAPER ONLY: no order is ever sent ---
     gold_tick_seconds: int = 5  # the shadow loop reads Gate's XAU_USDT best bid / ask this often
-    gold_fill_delay: int = 15  # seconds from a signal to its paper fill (a person or a bot placing the order)
     gold_qty_oz: float = 1.0  # paper position size in ounces (1 oz ~ one 0.01-lot CFD)
-    gold_alerts: bool = False  # Telegram ping on every paper open / close (marked PAPER)
+    gold_alerts: bool = True  # Telegram ping (marked PAPER) when the realistic gold agent opens or closes a trade
     fred_api_key: str = ""  # free key from fred.stlouisfed.org: exact NFP / CPI release dates for the study
     # --- Short-term Up/Down markets (Polymarket 5m / 15m) and the Telegram assistant (app/updown, app/assistant) ---
     updown_tick_seconds: int = 10  # the live loop looks at both markets this often

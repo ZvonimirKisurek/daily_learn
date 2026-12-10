@@ -276,47 +276,114 @@ def test_research_without_data_says_so(gold_db):
     assert {a["rule"] for a in research.latest_active()} == set(gr.RULES)
 
 
+def test_both_halves_must_be_positive():
+    def tr(t, net):
+        return gr.Trade(t, t, t + 60, 1, 0, 0, "time", net, net, 0, net)
+    assert research.halves_positive([tr(1, 1), tr(2, 1), tr(3, 2), tr(4, -1)])
+    assert not research.halves_positive([tr(1, -5), tr(2, -1), tr(3, 9), tr(4, 9)])  # all the profit in one stretch
+    st = {"n": 60, "net_avg": 1.0, "t_stat": 3.0, "months_positive": 0.7, "mid_t": 3.0}
+    assert research.verdict(st, 0.5, True).startswith("CANDIDATE") and not research.verdict(st, 0.5, False).startswith("CANDIDATE")
+
+
 def _q(t, bid, spread=0.3):
     return gd.Quote(t, bid, bid + spread, 1.0, 1.0)
 
 
 @pytest.mark.integration
-def test_shadow_trade_fills_after_the_delay_at_the_ask_and_stops_at_the_bid(gold_db):
+def test_three_agents_fill_the_same_signal_at_their_own_delay_slippage_and_fee(gold_db):
+    from app.gold import agents as ag
     from app.gold import live
 
-    t0 = 1_800_000_000
+    t0 = 1_800_000_000  # Friday 03:00 ET: spot gold is open
     a = {"rule": "session", "params": {"session": "ny", "side": 1}, "why": "pre-registered"}
-    assert live.add_pending(a, gr.Signal(0, 1, stop=5.0, hold=60), t0, 1.0)
-    assert not live.add_pending(a, gr.Signal(0, 1, stop=5.0, hold=60), t0, 1.0)  # once per minute
-    assert live.step_trades(_q(t0 + 5, 3000), delay_s=15, qty=1.0) == []        # not yet
-    [ev] = live.step_trades(_q(t0 + 16, 3000), delay_s=15, qty=1.0)
-    assert ev["event"] == "open" and ev["price"] == pytest.approx(3000.3 + live.VENUE.slip)
-    assert live.step_trades(_q(t0 + 30, 2996), 15, 1.0) == []
-    [ev] = live.step_trades(_q(t0 + 45, 2994), 15, 1.0)
-    assert ev["event"] == "stop"
+    assert live.add_pending(a, gr.Signal(0, 1, stop=5.0, hold=60), t0, 1.0) == 3
+    assert live.add_pending(a, gr.Signal(0, 1, stop=5.0, hold=60), t0, 1.0) == 0  # once per minute and agent
+    opened = {e["agent"]: e["price"] for e in live.step_trades(_q(t0 + 1, 3000))}
+    assert opened == {"optimistic": 3000.3}                                       # a bot: at once, at the ask
+    opened = {e["agent"]: e["price"] for e in live.step_trades(_q(t0 + 16, 3000))}
+    assert opened == {"realistic": pytest.approx(3000.4)}                         # 15 s late, $0.10 worse
+    assert live.step_trades(_q(t0 + 30, 2999)) == []
+    opened = {e["agent"]: e["price"] for e in live.step_trades(_q(t0 + 61, 3001))}
+    assert opened == {"pessimistic": pytest.approx(3001.6)}                       # 60 s late, $0.30 worse, price moved
+    closed = {e["agent"]: e for e in live.step_trades(_q(t0 + 90, 2994))}
+    assert {e["event"] for e in closed.values()} == {"stop"} and len(closed) == 3
     with psycopg.connect(gold_db) as conn:
-        entry, exit_, fees, pnl = conn.execute("select entry, exit, fees, pnl from gold_trades").fetchone()
-    assert exit_ == pytest.approx(2994 - live.VENUE.slip)
-    assert fees == pytest.approx(live.VENUE.fee_rate * (entry + exit_))
-    assert pnl == pytest.approx(exit_ - entry - fees)
+        rows = {r[0]: r[1:] for r in conn.execute("select agent, entry, exit, fees, pnl from gold_trades")}
+    for name, (entry, exit_, fees, pnl) in rows.items():
+        agent = ag.BY_NAME[name]
+        assert exit_ == pytest.approx(2994 - agent.slip)
+        assert fees == pytest.approx(agent.fee_rate * (entry + exit_))
+        assert pnl == pytest.approx(exit_ - entry - fees)
+    assert rows["optimistic"][3] > rows["realistic"][3] > rows["pessimistic"][3]
     r = live.report(36500)
-    assert r["rules"][0]["n"] == 1 and "PAPER" in live.report_text(r)
+    assert r["agents"]["realistic"]["closed"] == 1 and r["agents"]["realistic"]["by_rule"]["session"]["n"] == 1
+    assert "PAPER" in live.report_text(r) and "PESSIMISTIC" in live.report_text(r)
 
 
 @pytest.mark.integration
-def test_shadow_trade_closes_on_time_and_misses_without_quotes(gold_db):
+def test_trades_close_on_time_and_at_the_daily_break_and_miss_while_closed(gold_db):
     from app.gold import live
 
     t0 = 1_800_000_000
     a = {"rule": "breakout", "params": {}, "why": "walk-forward"}
     live.add_pending(a, gr.Signal(0, -1, stop=50.0, hold=2), t0, 1.0)
-    live.add_pending({**a, "rule": "news_fade"}, gr.Signal(0, 1, stop=50.0, hold=1), t0 + 600, 1.0)
-    live.step_trades(_q(t0 + 20, 3000), 15, 1.0)
-    [ev] = live.step_trades(_q(t0 + 121, 2990), 15, 1.0)
-    assert ev["event"] == "time" and ev["rule"] == "breakout/wf" and ev["pnl"] > 0
-    live.step_trades(_q(t0 + 700, 2990), 15, 1.0)  # the news_fade trade's minute has passed with no quote after its delay
+    live.step_trades(_q(t0 + 70, 3000))
+    ev = live.step_trades(_q(t0 + 121, 2990))
+    assert {e["event"] for e in ev} == {"time"} and {e["rule"] for e in ev} == {"breakout/wf"} and all(e["pnl"] > 0 for e in ev)
+    brk = int(datetime(2027, 1, 15, 22, 0, tzinfo=timezone.utc).timestamp())  # Friday 17:00 ET: spot gold closes
+    live.add_pending({**a, "rule": "news_fade"}, gr.Signal(0, 1, stop=50.0, hold=600), brk - 120, 1.0)
+    live.step_trades(_q(brk - 50, 3000))
+    ev = live.step_trades(_q(brk + 5, 3001))
+    assert {e["event"] for e in ev} == {"market close"} and len(ev) == 3
+    live.add_pending({**a, "rule": "session"}, gr.Signal(0, 1, stop=50.0, hold=600), brk + 60, 1.0)
+    live.step_trades(_q(brk + 90, 3001))
     with psycopg.connect(gold_db) as conn:
-        assert conn.execute("select status from gold_trades where rule = 'news_fade/wf'").fetchone()[0] == "missed"
+        assert {r[0] for r in conn.execute("select status from gold_trades where rule = 'session/wf'")} == {"missed"}
+
+
+def test_spot_market_hours():
+    def at(*a):
+        return int(datetime(*a, tzinfo=timezone.utc).timestamp())
+    t = np.array([at(2027, 1, 15, 21, 59), at(2027, 1, 15, 22, 0), at(2027, 1, 16, 12, 0), at(2027, 1, 17, 22, 59),
+                  at(2027, 1, 17, 23, 0), at(2027, 1, 18, 22, 30), at(2027, 1, 18, 23, 5)])
+    assert list(gr.spot_open(t)) == [True, False, False, False, True, False, True]
+
+
+def test_volatility_ignores_tick_density_and_gaps():
+    t = 60 * np.arange(6)
+    b = bars_from_mid(t, [100, 101, 100, 101, 100, 101], wiggle=5.0)  # wild highs/lows do not matter
+    assert gr.ranges(b, 5)[-1] == pytest.approx(1.0)
+    t2 = np.r_[60 * np.arange(3), 60 * np.arange(3) + 100_000]
+    b2 = bars_from_mid(t2, [100, 101, 100, 150, 151, 150])
+    assert gr.ranges(b2, 10)[-1] == pytest.approx(1.0)  # the 50-dollar weekend jump is not volatility
+
+
+def test_paper_ping_text():
+    from app.gold import live
+
+    e = {"agent": "realistic", "rule": "breakout", "side": 1, "event": "open", "price": 3700.4, "stop": 3690.0,
+         "close_by": datetime(2027, 1, 15, 12, 0, tzinfo=timezone.utc)}
+    txt = live.alert_text(e, "Europe/Berlin")
+    assert txt.startswith("[PAPER]") and "BUY" in txt and "3690.00" in txt and "13:00" in txt
+    txt = live.alert_text({**e, "event": "stop", "entry": 3700.4, "price": 3690.0, "pnl": -14.1})
+    assert "closed on stop" in txt and "-14.10 USD" in txt
+
+
+@pytest.mark.integration
+def test_gold_command_in_telegram(gold_db):
+    from app import assistant
+    from app.config import Settings
+
+    s = Settings(telegram_chat_id="1")
+    assert "Gold shadow agents" in assistant.handle(s, "/gold") and "no signals yet" in assistant.handle(s, "/gold")
+    assert assistant.handle(s, "/gold", chat="999") == "Only the owner can do that."
+    assert "/gold" in assistant.help_text(s, guest=False) and "/gold" not in assistant.help_text(s, guest=True)
+    with psycopg.connect(gold_db, autocommit=True) as conn:
+        conn.execute("""insert into gold_research (months, report) values (24, %s)""",
+                     (psycopg.types.json.Jsonb({"from": "2025-01-01", "to": "2026-12-01", "verdict": "nothing survives costs out of sample",
+                                                "agents": {"realistic": {"breakout": {"n": 100, "net_avg": -1.5}}}}),))
+    txt = assistant.handle(s, "gold")
+    assert "breakout -1.50 (100)" in txt and "nothing survives" in txt
 
 
 @pytest.mark.integration
@@ -333,3 +400,76 @@ def test_live_minute_turns_a_closed_bar_into_a_pending_trade(gold_db):
     got = live.new_signals(bars, np.zeros(0, np.int64), active, now)
     assert len(got) == 1 and got[0][2] == start + 2 * 3600 + 60
     assert live.new_signals(bars, np.zeros(0, np.int64), active, now + 60) == []  # only the minute that just closed
+
+
+def test_fred_key_is_redacted_from_logs():
+    from app.logsafe import redact
+
+    url = 'GET https://api.stlouisfed.org/fred/release/dates?release_id=50&api_key=cd1f0a10ffff&file_type=json "HTTP/1.1 200 OK"'
+    assert redact(url) == 'GET https://api.stlouisfed.org/fred/release/dates?release_id=50&api_key=<redacted>&file_type=json "HTTP/1.1 200 OK"'
+
+
+def test_dukascopy_busy_is_retried(monkeypatch):
+    monkeypatch.setattr(gd.time, "sleep", lambda s: None)
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) <= 2:
+            return httpx.Response(503)
+        return httpx.Response(200, content=_bi5([(0, 2650_000, 2650_000, 2650_000, 2650_000, 1.0)]))
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert len(gd.dukascopy_day(http, "XAUUSD", date(2026, 3, 5))) == 1
+    assert len(calls) == 4  # BID: 503, 503, 200; ASK: 200
+
+
+@pytest.mark.integration
+def test_mute_btc_pings_keeps_the_morning_report(gold_db):
+    from app import assistant
+    from app.config import Settings
+
+    with psycopg.connect(gold_db, autocommit=True) as conn:
+        conn.execute("truncate assistant_state, bot_users")
+    s = Settings(telegram_chat_id="42")
+    assert "muted" in assistant.handle(s, "/mute")
+    assert assistant.recipients(s, signals=True) == [] and [c for c, _ in assistant.recipients(s)] == ["42"]
+    assert assistant.handle(s, "/mute", chat="555") == "Only the owner can do that."
+    assert "back on" in assistant.handle(s, "/unmute")
+    assert [c for c, _ in assistant.recipients(s, signals=True)] == ["42"]
+    assert "Gold pings muted" in assistant.handle(s, "/mute gold") and assistant.get_state("gold_muted") is True
+
+
+@pytest.mark.integration
+def test_gold_pings_respect_mute(gold_db):
+    from app import assistant
+    from app.config import Settings
+    from app.gold import live
+
+    sent = []
+
+    class Bot:
+        def notify(self, text, chat=None):
+            sent.append(text)
+
+    lv = live.Live.__new__(live.Live)
+    lv.s, lv.bot = Settings(), Bot()
+    ev = [{"agent": "realistic", "rule": "session", "side": 1, "event": "time", "entry": 1.0, "price": 2.0, "pnl": 1.0},
+          {"agent": "optimistic", "rule": "session", "side": 1, "event": "time", "entry": 1.0, "price": 2.0, "pnl": 1.0}]
+    assistant.set_state("gold_muted", None)
+    lv.alert(ev)
+    assert len(sent) == 1  # realistic agent only
+    assistant.set_state("gold_muted", True)
+    lv.alert(ev)
+    assert len(sent) == 1
+    assistant.set_state("gold_muted", None)
+
+
+@pytest.mark.integration
+def test_morning_report_has_every_btc_and_gold_agent(gold_db):
+    from app.updown import daily
+
+    parts = daily.agents_report()
+    text = "\n".join(parts)
+    assert "Shadow agents" in text and "Gold shadow agents" in text
+    assert "PESSIMISTIC" in text and "OPTIMISTIC" in text

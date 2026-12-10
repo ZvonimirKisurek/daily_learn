@@ -259,7 +259,7 @@ def main() -> int:
     gr_.add_argument("--json", action="store_true")
     gl = sub.add_parser("gold-live", help="gold: the shadow book on Gate XAU_USDT quotes (PAPER ONLY; its own container)")
     gl.add_argument("--once", action="store_true", help="one tick, printed, then exit")
-    gt = sub.add_parser("gold-trades", help="gold: the shadow book's results per rule")
+    gt = sub.add_parser("gold-trades", help="gold: the three shadow agents' paper results per rule (same as /gold in Telegram)")
     gt.add_argument("--days", type=float, default=30)
     tg = sub.add_parser("telegram-test", help="send a test message to your Telegram chat")
     tg.add_argument("--text", default="Test from MLE-Sprint: the assistant can reach you.")

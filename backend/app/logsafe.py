@@ -6,10 +6,12 @@ import logging
 import re
 
 _TELEGRAM = re.compile(r"(/bot)\d+:[A-Za-z0-9_-]{20,}")
+# Query-string keys (FRED puts its key in the URL: ...?api_key=<secret>&...)
+_QUERY_KEY = re.compile(r"([?&](?:api_key|apikey|key|token|access_token)=)[^&\s\"']+", re.I)
 
 
 def redact(text: str) -> str:
-    return _TELEGRAM.sub(r"\1<redacted>", text)
+    return _QUERY_KEY.sub(r"\1<redacted>", _TELEGRAM.sub(r"\1<redacted>", text))
 
 
 class Redact(logging.Filter):

@@ -5,16 +5,19 @@
 Every GOLD_TICK_SECONDS: the Gate best bid / ask is stored (gold_quotes). It is both the price a fill gets and the raw
 material for the minute bars the rules read, so the live book sees exactly what a trader on Gate would have seen.
 Every new minute: the rules (the latest study's active list, else the pre-registered ones) look at the minute that just
-closed; a signal becomes a pending trade. The trade opens at the first quote GOLD_FILL_DELAY seconds later, at the
-ASK to buy / BID to sell plus slippage, and closes on its stop (at the bid/ask, worse by slippage), its target, or its
-time limit. Gate's taker fee is charged on both sides, plus funding when a funding time (00/08/16 UTC) is crossed.
-Every few hours: the release calendar is refreshed (FRED + ForexFactory) so the news rules know what is coming.
+closed; a signal becomes one pending trade per shadow agent (app/gold/agents.py). Each agent's trade opens at the
+first quote after its own delay, at the ASK to buy / BID to sell plus its slippage, and closes on its stop (at the
+bid/ask, worse by its slippage), its target, its time limit, or when spot gold closes (daily break 17:00 ET, weekend):
+the history the rules were tested on has no such minutes, so the live book does not trade them either. Each agent's
+fee is charged on both sides, plus funding when a funding time (00/08/16 UTC) is crossed. Telegram pings (GOLD_ALERTS)
+follow the realistic agent only. Every few hours: the release calendar is refreshed (FRED + ForexFactory).
 """
 from __future__ import annotations
 
 import logging
 import time
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
@@ -22,6 +25,7 @@ from psycopg.types.json import Jsonb
 
 from app.config import Settings, get_settings
 from app.db import get_pool
+from app.gold import agents as ag
 from app.gold import calendar as cal
 from app.gold import data as gd
 from app.gold import research
@@ -54,55 +58,69 @@ def new_signals(bars: gd.Bars, events, active: list[dict], now: float) -> list[t
     return out
 
 
-def add_pending(a: dict, s: gr.Signal, decided_at: int, qty: float) -> bool:
+def add_pending(a: dict, s: gr.Signal, decided_at: int, qty: float) -> int:
+    """One pending trade per agent; a rule trades a given minute once. Returns how many agents took it."""
     params = dict(a["params"], stop_d=s.stop, target_d=s.target, news=s.news, why=a.get("why"))
     label = a["rule"] if a.get("why") == "pre-registered" else f"{a['rule']}/wf"
+    n = 0
     with get_pool().connection() as conn:
-        r = conn.execute("""insert into gold_trades (rule, params, side, signal_at, close_by, qty_oz)
-                            values (%s, %s, %s, to_timestamp(%s), to_timestamp(%s), %s)
-                            on conflict (rule, signal_at) do nothing returning id""",
-                         (label, Jsonb(params), s.side, decided_at, decided_at + s.hold * 60, qty)).fetchone()
-    return r is not None
+        for agent in ag.AGENTS:
+            r = conn.execute("""insert into gold_trades (agent, rule, params, side, signal_at, close_by, qty_oz)
+                                values (%s, %s, %s, %s, to_timestamp(%s), to_timestamp(%s), %s)
+                                on conflict (agent, rule, signal_at) do nothing returning id""",
+                             (agent.name, label, Jsonb(params), s.side, decided_at, decided_at + s.hold * 60, qty)).fetchone()
+            n += r is not None
+    return n
 
 
-def step_trades(q: gd.Quote, delay_s: int, qty: float) -> list[dict]:
-    """Fill pending trades whose delay has passed and close open trades whose stop, target or time is reached."""
+def step_trades(q: gd.Quote) -> list[dict]:
+    """Fill pending trades whose agent's delay has passed; close open trades on stop, target, time or market close."""
     events = []
+    is_open = bool(gr.spot_open(np.array([int(q.t)]))[0])
     with get_pool().connection() as conn:
         rows = conn.execute("select * from gold_trades where status in ('pending', 'open') order by id").fetchall()
         for t in rows:
             p, side = t["params"], t["side"]
-            slip = VENUE.news_slip if p.get("news") else VENUE.slip
+            agent = ag.BY_NAME.get(t["agent"], ag.BY_NAME["realistic"])
+            base = {"id": t["id"], "agent": agent.name, "rule": t["rule"], "side": side}
             if t["status"] == "pending":
-                if q.t >= t["close_by"].timestamp():
+                if q.t >= t["close_by"].timestamp() or not is_open:
                     conn.execute("update gold_trades set status = 'missed', exit_reason = 'missed' where id = %s", (t["id"],))
                     continue
-                if q.t < t["signal_at"].timestamp() + delay_s:
+                if q.t < t["signal_at"].timestamp() + agent.delay_s:
                     continue
+                slip = agent.news_slip if p.get("news") else agent.slip
                 entry = q.ask + slip if side > 0 else q.bid - slip
                 stop = entry - side * p["stop_d"]
                 target = entry + side * p["target_d"] if p.get("target_d") else None
                 conn.execute("""update gold_trades set status = 'open', opened_at = to_timestamp(%s), entry = %s, stop = %s, target = %s
                                 where id = %s""", (q.t, entry, stop, target, t["id"]))
-                events.append({"id": t["id"], "rule": t["rule"], "event": "open", "side": side, "price": round(entry, 2)})
+                events.append({**base, "event": "open", "price": round(entry, 2), "stop": round(stop, 2),
+                               "close_by": t["close_by"]})
                 continue
             px = q.bid if side > 0 else q.ask
             reason = None
             if (side > 0 and q.bid <= t["stop"]) or (side < 0 and q.ask >= t["stop"]):
-                reason, exit_px = "stop", px - side * VENUE.slip
+                reason, exit_px = "stop", px - side * agent.slip
             elif t["target"] is not None and ((side > 0 and q.bid >= t["target"]) or (side < 0 and q.ask <= t["target"])):
                 reason, exit_px = "target", t["target"]
             elif q.t >= t["close_by"].timestamp():
-                reason, exit_px = "time", px - side * VENUE.slip
+                reason, exit_px = "time", px - side * agent.slip
+            elif not is_open:
+                reason, exit_px = "market close", px - side * agent.slip
             if not reason:
                 continue
-            fees = (VENUE.fee_rate * (t["entry"] + exit_px)
+            fees = (agent.fee_rate * (t["entry"] + exit_px)
                     + VENUE.funding_8h * t["entry"] * gr._funding_crossings(int(t["opened_at"].timestamp()), int(q.t))) * t["qty_oz"]
             pnl = side * (exit_px - t["entry"]) * t["qty_oz"] - fees
             conn.execute("""update gold_trades set status = 'closed', closed_at = to_timestamp(%s), exit = %s, exit_reason = %s,
                             fees = %s, pnl = %s where id = %s""", (q.t, exit_px, reason, fees, pnl, t["id"]))
-            events.append({"id": t["id"], "rule": t["rule"], "event": reason, "side": side, "price": round(exit_px, 2), "pnl": round(pnl, 2)})
+            events.append({**base, "event": reason, "entry": round(t["entry"], 2), "price": round(exit_px, 2), "pnl": round(pnl, 2)})
     return events
+
+
+def _keep(b: gd.Bars, mask: np.ndarray) -> gd.Bars:
+    return gd.Bars(*(getattr(b, f)[mask] for f in gd.FIELDS))
 
 
 class Live:
@@ -129,7 +147,7 @@ class Live:
         if minute != self.last_minute:
             self.last_minute = minute
             out["signals"] = self.on_minute(q.t)
-        ev = step_trades(q, self.s.gold_fill_delay, self.s.gold_qty_oz)
+        ev = step_trades(q)
         if ev:
             out["trades"] = ev
             self.alert(ev)
@@ -145,7 +163,11 @@ class Live:
         if now - self.active_at > 3600:
             self.active_at = now
             self.active = research.latest_active()
+        if not gr.spot_open(np.array([int(now)]))[0]:
+            return 0  # spot gold is closed (daily break or weekend): Gate still quotes, but no new trades
         bars = gd.load_quote_bars(_utc(now) - LOOKBACK)
+        if len(bars):
+            bars = _keep(bars, gr.spot_open(bars.t))  # the same minutes the history has
         events = np.array([int(e["at"].timestamp()) for e in cal.load(_utc(now) - LOOKBACK, _utc(now) + timedelta(days=1))], dtype=np.int64)
         n = 0
         for a, s, decided in new_signals(bars, events, self.active, now):
@@ -155,12 +177,26 @@ class Live:
     def alert(self, events: list[dict]) -> None:
         if not self.bot:
             return
+        from app.assistant import get_state
+        if get_state("gold_muted") or get_state("paused"):
+            return
         for e in events:
-            side = "LONG" if e["side"] > 0 else "SHORT"
-            if e["event"] == "open":
-                self.bot.notify(f"[PAPER] gold {e['rule']}: {side} at {e['price']} (Gate XAU_USDT, shadow only)")
-            else:
-                self.bot.notify(f"[PAPER] gold {e['rule']}: closed {side} on {e['event']} at {e['price']}, {e['pnl']:+.2f} USD")
+            if e["agent"] != ag.PINGS:
+                continue
+            try:
+                self.bot.notify(alert_text(e, self.s.bitcoin_bet_timezone))
+            except Exception:  # noqa: BLE001  (a failed ping must not stop the loop)
+                log.exception("gold ping failed")
+
+
+def alert_text(e: dict, tz: str = "Europe/Berlin") -> str:
+    side = "BUY (long)" if e["side"] > 0 else "SELL (short)"
+    if e["event"] == "open":
+        until = e["close_by"].astimezone(ZoneInfo(tz)).strftime("%H:%M") if e.get("close_by") else "?"
+        return (f"[PAPER] Gold {e['rule']}: {side} 1 oz at {e['price']:.2f} on Gate XAU_USDT. Stop {e['stop']:.2f}, "
+                f"out by {until} at the latest. Shadow trade only; /gold for the three agents.")
+    return (f"[PAPER] Gold {e['rule']}: {side} closed on {e['event']} at {e['price']:.2f} "
+            f"(in at {e['entry']:.2f}), {e['pnl']:+.2f} USD after fees.")
 
 
 def run_forever(s: Settings | None = None) -> None:
@@ -178,22 +214,8 @@ def run_forever(s: Settings | None = None) -> None:
 
 
 def report(days: float = 30) -> dict:
-    with get_pool().connection() as conn:
-        rows = conn.execute("""select rule, params->>'why' as why, count(*) filter (where status = 'closed') as n,
-                                      count(*) filter (where status = 'closed' and pnl > 0) as wins,
-                                      count(*) filter (where status = 'missed') as missed,
-                                      count(*) filter (where status = 'open') as open,
-                                      coalesce(sum(pnl), 0) as pnl, coalesce(sum(fees), 0) as fees
-                               from gold_trades where signal_at > now() - make_interval(secs => %s)
-                               group by 1, 2 order by 1, 2""", (days * 86400,)).fetchall()
-    return {"days": days, "rules": [dict(r) for r in rows]}
+    return ag.report(days)
 
 
 def report_text(r: dict) -> str:
-    lines = [f"Gold shadow book (PAPER, Gate quotes), last {r['days']:g} days", f"{'rule':<16}{'why':<16}{'n':>4}{'won':>5}{'open':>5}{'missed':>7}{'fees':>8}{'net USD':>9}"]
-    for x in r["rules"]:
-        lines.append(f"{x['rule']:<16}{(x['why'] or ''):<16}{x['n']:>4}{x['wins']:>5}{x['open']:>5}{x['missed']:>7}{x['fees']:>8.2f}{x['pnl']:>9.2f}")
-    if not r["rules"]:
-        lines.append("no trades yet")
-    lines.append("A rule needs >= 30 closed trades here, net positive, matching its backtest, before real money is discussed.")
-    return "\n".join(lines)
+    return ag.report_text(r, ag.latest_study())

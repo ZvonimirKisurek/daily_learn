@@ -412,8 +412,10 @@ class Live:
                 c = self.cross_check(u)
                 try:
                     from app.updown import autotrade
+                    from app.assistant import get_state
+                    muted = get_state("btc_muted")
                     for t in autotrade.settle(u.slug, u.outcome):
-                        if self.say:
+                        if self.say and not muted:
                             self.say(f"Shadow trade {t['side'].upper()} on {label(u)}: {'won' if t['won'] else 'lost'} "
                                      f"{'+' if t['pnl'] >= 0 else '-'}${abs(t['pnl']):.2f} (no real money)."
                                      + (f"\n{verify.text(label(u), c)}" if c else ""))

@@ -102,13 +102,30 @@ def parse_candles(raw: bytes, day_start: int, point: float) -> list[tuple]:
     return out
 
 
+RETRY_WAITS = (2, 5, 15, 30, 60)  # seconds; Dukascopy answers 503 when it is asked too fast
+
+
+def _get_patiently(http: httpx.Client, url: str, waits=RETRY_WAITS) -> httpx.Response:
+    """GET, waiting and retrying while the server says it is busy (429 / 5xx) or the connection drops."""
+    for wait in (*waits, None):
+        try:
+            r = http.get(url, headers=UA, timeout=30)
+            if r.status_code not in (429, 500, 502, 503, 504) or wait is None:
+                return r
+        except httpx.TransportError:
+            if wait is None:
+                raise
+        time.sleep(wait)
+    raise AssertionError("unreachable")
+
+
 def dukascopy_day(http: httpx.Client, symbol: str, day: date) -> list[tuple]:
     """Bid and ask minute candles of one UTC day joined on time -> [(t, bo, bh, bl, bc, ao, ah, al, ac)]."""
     start = int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
     sides = {}
     for side in ("BID", "ASK"):
         url = DUKAS_URL.format(sym=symbol, y=day.year, m=day.month - 1, d=day.day, side=side)  # month is 0-based
-        r = http.get(url, headers=UA, timeout=30)
+        r = _get_patiently(http, url)
         if r.status_code == 404:
             return []
         r.raise_for_status()
@@ -143,13 +160,17 @@ def stored_days(symbol: str, source: str = "dukascopy") -> set[date]:
     return {r["d"] for r in rows}
 
 
-def backfill(http: httpx.Client, days: int = 1100, symbols=("XAUUSD", "EURUSD"), pause: float = 0.1) -> dict:
-    """Download the missing weekdays of the last `days` days (yesterday back). Safe to re-run: skips stored days."""
+def backfill(http: httpx.Client, days: int = 1100, symbols=("XAUUSD", "EURUSD"), pause: float = 0.5,
+             give_up_after: int = 8) -> dict:
+    """Download the missing weekdays of the last `days` days (yesterday back), slowly, retrying when Dukascopy is busy.
+    Safe to re-run: it skips stored days, so a second run fills whatever the first could not get. After
+    `give_up_after` failed days in a row it stops that symbol (the server is throttling us) and says so."""
     today = datetime.now(timezone.utc).date()
     out = {}
     for sym in symbols:
         have = stored_days(sym)
-        n_days = n_rows = 0
+        n_days = n_rows = failed = streak = 0
+        stopped = False
         for k in range(days, 0, -1):
             d = today - timedelta(days=k)
             if d in have or d.weekday() == 5:  # Saturday: closed all day
@@ -158,11 +179,19 @@ def backfill(http: httpx.Client, days: int = 1100, symbols=("XAUUSD", "EURUSD"),
                 rows = dukascopy_day(http, sym, d)
             except httpx.HTTPError as exc:
                 log.warning("dukascopy %s %s: %r", sym, d, exc)
+                failed += 1
+                streak += 1
+                if streak >= give_up_after:
+                    stopped = True
+                    break
                 continue
+            streak = 0
             n_rows += save_bars(sym, "dukascopy", rows)
             n_days += 1
             time.sleep(pause)
-        out[sym] = {"days": n_days, "bars": n_rows}
+        out[sym] = {"days": n_days, "bars": n_rows, "failed": failed, "stored_days": len(have) + n_days}
+        if stopped:
+            out[sym]["note"] = "stopped: Dukascopy kept refusing; run gold-backfill again later to fill the rest"
     return out
 
 
