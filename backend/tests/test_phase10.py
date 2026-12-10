@@ -317,6 +317,18 @@ async def test_overdue_reviews_lock_new_work_until_answered(client, db):
     assert (await client.post(f"/api/reviews/{due[0]['id']}/grade", json={"grade": 3, "answer": "  "})).status_code == 422
     too_kind = {"grade": 4, "answer": "PARTIAL because of norms", "feedback": {**check}}
     assert (await client.post(f"/api/reviews/{due[0]['id']}/grade", json=too_kind)).status_code == 422
+    # the quiz: the answer stays on the server, a right choice schedules "good", a wrong one "again" (and rotates the variant)
+    q = (await client.get(f"/api/reviews/{due[0]['id']}/quiz")).json()
+    assert q["variant"] == 0 and q["kind"] == "mcq" and len(q["options"]) == 4 and "answer" not in q
+    bad = (await client.post(f"/api/reviews/{due[0]['id']}/quiz", json={"variant": 0, "choice": 2})).json()
+    assert not bad["correct"] and bad["answer"] == 0 and bad["grade"] == 1 and bad["explanation"]
+    q2 = (await client.get(f"/api/reviews/{due[0]['id']}/quiz")).json()
+    assert q2["variant"] == 1 and q2["question"] == "What does it divide by?"  # cached quiz, next variant
+    good = (await client.post(f"/api/reviews/{due[0]['id']}/quiz", json={"variant": 1, "choice": 1})).json()
+    assert good["correct"] and good["grade"] == 3
+    assert (await client.post(f"/api/reviews/{due[0]['id']}/quiz", json={"variant": 2, "choice": 3})).status_code == 422  # T/F has 2
+    _sql(db, "delete from review_log")
+    _sql(db, "update review_cards set reps=0, lapses=0, interval_days=0, ease=2.5, due_on=%s where source = 'chapter'", TODAY - timedelta(days=1))
     for i, c in enumerate(due):
         g = (await client.post(f"/api/reviews/{c['id']}/grade", json={"grade": 3 if i else 1, "answer": "from memory"})).json()
         assert g["next_due"] == (TODAY + timedelta(days=1)).isoformat()

@@ -310,6 +310,35 @@ class RecallCheck(_Strict):
     feedback: Text = Field(max_length=800, description="1-3 sentences: what was right, what to fix in your understanding")
 
 
+class RecallQuizItem(_Strict):
+    kind: Literal["mcq", "true_false"]
+    question: Text = Field(max_length=300, description="Answerable in about 10 seconds; must not give the answer away")
+    options: list[Text] = Field(min_length=2, max_length=4, description='mcq: exactly 4 distinct options; true_false: exactly ["True", "False"]')
+    answer: int = Field(ge=0, le=3, description="Index of the correct option")
+    explanation: Text = Field(max_length=400, description="1-2 sentences: why the right option is right and the tempting wrong one is wrong")
+
+    @model_validator(mode="after")
+    def _shape(self) -> RecallQuizItem:
+        if self.kind == "true_false" and [o.strip().lower() for o in self.options] != ["true", "false"]:
+            raise ValueError('a true_false item has options exactly ["True", "False"]')
+        if self.kind == "mcq" and (len(self.options) != 4 or len({o.strip().lower() for o in self.options}) != 4):
+            raise ValueError("an mcq item has exactly 4 different options")
+        if self.answer >= len(self.options):
+            raise ValueError("answer must index one of the options")
+        return self
+
+
+class RecallQuiz(_Strict):
+    items: list[RecallQuizItem] = Field(min_length=3, max_length=3, description="Two mcq and one true_false, each testing a different angle of the same idea")
+
+    @model_validator(mode="after")
+    def _mix(self) -> RecallQuiz:
+        kinds = [i.kind for i in self.items]
+        if kinds.count("mcq") != 2 or kinds.count("true_false") != 1:
+            raise ValueError("write exactly two mcq items and one true_false item")
+        return self
+
+
 # ------------------------------------------------------------------------------ evaluation (grading a submission)
 class CriterionResult(_Strict):
     criterion: Text = Field(max_length=60, description="Exactly the rubric criterion's name")

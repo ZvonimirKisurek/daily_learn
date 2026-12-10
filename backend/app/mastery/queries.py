@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
 from psycopg import AsyncConnection
+from psycopg.errors import UndefinedColumn
 from psycopg.types.json import Jsonb
 
 from app.config import Settings
@@ -112,6 +113,24 @@ async def grade_card(conn: AsyncConnection, card_id: UUID, grade: int, answer: s
     remaining = (await (await conn.execute(
         "select count(*) as n from review_cards where not suspended and due_on <= %s", (today,))).fetchone())["n"]
     return {"card": dict(await card(conn, card_id)), "next_due": due, "remaining_due": remaining}
+
+
+QUIZ_MIGRATION = "the review quiz needs migration 27 (supabase/migrations/20261210000027_review_quiz.sql); answer in your own words until then"
+
+
+async def cached_quiz(conn: AsyncConnection, card_id: UUID) -> dict | None:
+    """The card's cached quiz, or None if not generated yet. Rejected(503) until migration 27 is applied: without the
+    cache, marking an answer would regenerate a different quiz."""
+    try:
+        async with conn.transaction():  # a savepoint: a missing column must not poison the caller's transaction
+            row = await (await conn.execute("select quiz from review_cards where id=%s", (card_id,))).fetchone()
+    except UndefinedColumn:
+        raise Rejected(503, QUIZ_MIGRATION) from None
+    return row["quiz"] if row else None
+
+
+async def save_quiz(conn: AsyncConnection, card_id: UUID, quiz: dict) -> None:
+    await conn.execute("update review_cards set quiz=%s where id=%s and quiz is null", (Jsonb(quiz), card_id))
 
 
 async def suspend_card(conn: AsyncConnection, card_id: UUID, suspended: bool) -> dict | None:

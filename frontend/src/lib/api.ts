@@ -3,7 +3,7 @@ import "server-only";
 import { withTrack, type Track } from "./tracks";
 import type {
   AuditItem, AuditReviewInput, NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
-  GradeResult, KataDebugResult, KataDetail, KataList, KataSubmitResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, Skill, SubmissionResult,
+  GradeResult, KataDebugResult, KataDetail, KataList, KataSubmitResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, ReviewQuiz, ReviewQuizResult, Skill, SubmissionResult,
   TaskDetail, Today,
 } from "./types";
 
@@ -117,6 +117,10 @@ export const checkReview = (id: string, answer: string) =>
   request<RecallCheck>(`/api/reviews/${id}/check`, { method: "POST", body: JSON.stringify({ answer }) }, 90_000);
 export const gradeReview = (id: string, grade: number, answer: string, feedback: RecallCheck | null) =>
   request<GradeResult>(`/api/reviews/${id}/grade`, { method: "POST", body: JSON.stringify({ grade, answer, feedback }) });
+/** The first call per card writes the quiz with an LLM (a few seconds); later calls are cached. */
+export const getReviewQuiz = (id: string) => request<ReviewQuiz>(`/api/reviews/${id}/quiz`, {}, 90_000);
+export const answerReviewQuiz = (id: string, variant: number, choice: number) =>
+  request<ReviewQuizResult>(`/api/reviews/${id}/quiz`, { method: "POST", body: JSON.stringify({ variant, choice }) }, 90_000);
 export const suspendReview = (id: string, suspended: boolean) =>
   request<ReviewCard>(`/api/reviews/${id}/suspend`, { method: "POST", body: JSON.stringify({ suspended }) });
 export const getRetro = (weekStart: string) => request<Retro>(`/api/retro/${weekStart}`);
