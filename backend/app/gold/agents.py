@@ -99,7 +99,8 @@ def report_text(r: dict, study: dict | None = None) -> str:
         if not a["signals"]:
             lines.append(f"- {name.upper()} ({a['about']}): no signals yet.")
             continue
-        head = f"- {name.upper()} ({a['about']}): {a['closed']} closed, won {a['won']}, {a['pnl']:+.2f} USD after {a['fees']:.2f} fees"
+        head = (f"- {name.upper()} ({a['about']}): {a['closed']} closed, won {a['won']}, {a['pnl']:+.2f} USD after {a['fees']:.2f} fees"
+                f" ({a['pnl'] + a['fees']:+.2f} before fees: the signal itself, on any venue)")
         if a["open"]:
             head += f", {a['open']} open"
         if a["missed"]:
@@ -121,5 +122,6 @@ def report_text(r: dict, study: dict | None = None) -> str:
 
 def summary_line(r: dict) -> str:
     """One line for the morning message."""
-    parts = [f"{n} {a['won']}/{a['closed']} {a['pnl']:+.2f}" if a["closed"] else f"{n} -" for n, a in r["agents"].items()]
+    parts = [f"{n} {a['won']}/{a['closed']} {a['pnl']:+.2f} ({a['pnl'] + a['fees']:+.2f} before fees)" if a["closed"] else f"{n} -"
+             for n, a in r["agents"].items()]
     return "Gold agents (7 d, USD, paper): " + ", ".join(parts) + ". /gold for details."
