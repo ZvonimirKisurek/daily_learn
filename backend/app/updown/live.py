@@ -307,7 +307,7 @@ class Live:
                                             model_version=self.champ["version"] if self.champ else None, seen=self._agent_seen)
         except Exception:  # noqa: BLE001 - migration 20 not applied yet; the agents must never stop the loop
             log.exception("shadow agents failed")
-        if snap["p_edge"] is not None:
+        if snap["p_edge"] is not None and edge_may_trade(self.edge):
             try:
                 from app.updown import agents
                 snap["agents"] = (snap.get("agents") or []) + agents.on_tick(
@@ -448,6 +448,13 @@ class Live:
         except Exception:  # noqa: BLE001 - migration 19 not applied yet, or a reading failed
             log.exception("settlement cross-check failed for %s", u.slug)
             return None
+
+
+def edge_may_trade(e: dict | None) -> bool:
+    """The edge agent trades only a model whose own walk-forward study beat the market (t > 1.65). Its P(Up) is still
+    logged on every tick, so the study can judge it; but a model that lost to the market does not get paper bets
+    (2026-12-11: such a model's agent won 18 of 52 at ~0.42, -35%, with the price 3.5c worse by the fill)."""
+    return bool(e) and bool(((e.get("metrics") or {}).get("verdict") or {}).get("beats_market"))
 
 
 def _guests() -> int:

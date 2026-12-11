@@ -49,7 +49,8 @@ PROFILES = (
 # A fourth agent with its own model (app/updown/edge.py): the market's price corrected by what the crowd may price
 # slowly. No confidence threshold: it bets on either side, at any price, only where it disagrees with the price by >= 5
 # points after the fee, filled one tick (10 s) later and 1 cent worse. Needs migration 22.
-EDGE = Profile("edge", 0.0, 0.05, 30, 10, 0.01, "edge model, bets only where it disagrees with the price by 5+ pts, 10 s late, 1c worse")
+EDGE = Profile("edge", 0.0, 0.05, 30, 10, 0.01, "edge model, bets only where it disagrees with the price by 5+ pts, 10 s late, 1c worse; "
+                                                 "trades only while its study beats the market")
 ALL = PROFILES + (EDGE,)
 BY_NAME = {p.name: p for p in ALL}
 MAX_PRICE = 0.99  # at this price a win pays nothing

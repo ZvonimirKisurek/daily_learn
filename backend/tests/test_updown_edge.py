@@ -183,3 +183,11 @@ def test_a_market_that_is_right_gives_no_bets_and_twap_baseline_matches_features
     assert edge.replay(np.array([0.7, 0.7]), d, np.ones(2, dtype=bool), S, 0.05)["bets"] == 1
     s = Series(np.array([0, 60], dtype=np.int64), np.array([60_000.0, 60_000.0]))
     assert ft.sigma_1m(s, 60) == ft.DEFAULT_SIGMA
+
+
+def test_the_edge_agent_trades_only_a_model_that_beat_the_market():
+    from app.updown.live import edge_may_trade
+
+    assert edge_may_trade({"metrics": {"verdict": {"beats_market": True}}})
+    assert not edge_may_trade({"metrics": {"verdict": {"beats_market": False}}})
+    assert not edge_may_trade({"metrics": {}}) and not edge_may_trade(None)
