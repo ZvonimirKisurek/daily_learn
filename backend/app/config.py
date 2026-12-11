@@ -182,6 +182,10 @@ class Settings(BaseSettings):
     oanda_account_id: str = ""
     oanda_practice: bool = True  # api-fxpractice.oanda.com (demo); false = api-fxtrade.oanda.com (a live account's prices)
     # --- Short-term Up/Down markets (Polymarket 5m / 15m) and the Telegram assistant (app/updown, app/assistant) ---
+    # Off since 2026-12-11: the study on 4,644 windows found no edge over the market. Off = no 5m/15m signals or pings,
+    # no shadow trades, no shadow agents, no retraining; the loop still records the markets and settles what is open,
+    # and the Telegram assistant (/gold, the morning message) keeps running. UPDOWN_ENABLED=true turns it all back on.
+    updown_enabled: bool = False
     updown_tick_seconds: int = 10  # the live loop looks at both markets this often
     updown_alert_prob: float = 0.90  # ping only when the model gives one side at least this...
     updown_min_edge: float = 0.03  # ...and that beats the share price (fee included) by at least this

@@ -298,6 +298,8 @@ class Live:
         if snap["p_edge"] is not None:
             micro["p_edge"] = snap["p_edge"]
         self.save_snapshot(w["slug"], now, snap["btc"], up_price, up_ask, down_ask, snap["p_model"], micro)
+        if not self.s.updown_enabled:
+            return snap  # switched off (no edge): record the market only; no agents, no shadow trades, no signal pings
         up_cost = md.side_cost(up_ask, u.fee_rate, u.fee_exponent)
         down_cost = md.side_cost(down_ask, u.fee_rate, u.fee_exponent)
         try:
@@ -513,7 +515,9 @@ def run_forever(settings: Settings | None = None, stop: threading.Event | None =
     bot = assistant.from_settings(s, http)
     if bot:
         threading.Thread(target=assistant.poll_forever, args=(s, bot, stop), name="telegram", daemon=True).start()
-        bot.notify("MLE-Sprint assistant is online. I will ping you about BTC 5m/15m signals and send the daily plan. Send /help.")
+        bot.notify("MLE-Sprint assistant is online. " + ("I will ping you about BTC 5m/15m signals and send the daily plan."
+                   if s.updown_enabled else "BTC 5m/15m signals are switched off (no edge over the market); I send the daily plan.")
+                   + " Send /help.")
     from app.bitcoin.chainlink import Feed
 
     live = Live(s, http, notify=bot.notify_signal if bot else None, say=bot.notify if bot else None, feed=Feed().start())

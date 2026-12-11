@@ -108,8 +108,11 @@ def generate_bitcoin_daily_insight(self, trigger: str = "beat", run_id: str | No
 def updown_train_task() -> dict:
     """Every few hours: fetch any finished windows the live loop missed, retrain, and promote the model only if it beats
     the current one on the newest windows. Once a day, Claude writes a short review of the champion."""
+    from app.config import get_settings
     from app.updown import live, model, review
 
+    if not get_settings().updown_enabled:
+        return {"status": "skipped", "note": "BTC 5m/15m is switched off (UPDOWN_ENABLED=false)", "pruned": live.prune()}
     try:
         live.backfill(hours=12)
     except Exception as exc:  # noqa: BLE001 - training on what we have is still useful
@@ -119,7 +122,6 @@ def updown_train_task() -> dict:
         review.maybe_review()
     try:  # the edge study: residual model on live real-ask rows only, used by the shadow agent "edge" (app/updown/edge.py)
         from app.updown import edge
-        from app.config import get_settings
         e = edge.research(days=get_settings().updown_train_days, save=True)
         log.info("updown edge study: %s", e.get("verdict") or e.get("note"))
     except Exception:  # noqa: BLE001 - optional; never blocks the main training

@@ -88,13 +88,17 @@ def _stake(s: Settings, best: dict, active: float) -> dict:
     return {"stake": rec["cost"] if rec["action"] in ("BUY_YES", "BUY_NO") else 0.0, "advice": rec["reason"], "multiplier": round(1 / best["cost"], 3)}
 
 
-def agents_report() -> list[str]:
+def agents_report(btc: bool = True) -> list[str]:
     """The owner's morning report on every shadow agent, BTC and gold (each part skipped if its tables are missing)."""
     out = []
     try:
+        if not btc:
+            raise LookupError("BTC 5m/15m is switched off")
         from app.updown import agents
         ch = md.champion()
         out.append("\n" + agents.report_text(agents.report(7), (ch["metrics"].get("profiles") if ch else None)))
+    except LookupError:
+        pass
     except Exception:  # noqa: BLE001 - migration 20 not applied yet
         log.warning("BTC agents report failed", exc_info=True)
     try:
@@ -126,18 +130,21 @@ def text(s: Settings, p: dict, chat: str | None = None) -> str:
         else:
             lines.append("No daily bet today: every target price is priced at or beyond what the forecast thinks it is worth.")
         lines.append(f"Settles {p['hours']:.0f} h from now (noon ET).")
-    ch = md.champion()
-    if ch:
+    ch = md.champion() if s.updown_enabled else None
+    if not s.updown_enabled:
+        lines.append("BTC 5m/15m: switched off. The study on 4,644 windows found no edge over the market, so there are no signals.")
+    elif ch:
         lines.append("5m/15m model: " + md.describe(ch["metrics"]))
     else:
         lines.append("5m/15m model: not trained yet (it needs resolved windows; training runs every 3 hours).")
     if chat is None:
-        try:
-            from app.updown import autotrade
-            lines.append(autotrade.summary_text(s))
-        except Exception:  # noqa: BLE001 - migration 16 not applied yet
-            pass
-        lines += agents_report()
+        if s.updown_enabled:
+            try:
+                from app.updown import autotrade
+                lines.append(autotrade.summary_text(s))
+            except Exception:  # noqa: BLE001 - migration 16 not applied yet
+                pass
+        lines += agents_report(btc=s.updown_enabled)
     if st is None or st["created_at"] < datetime.now(timezone.utc) - timedelta(hours=20):
         lines.append("What is your balance right now? Reply with just the number, for example 12.40.")
     else:

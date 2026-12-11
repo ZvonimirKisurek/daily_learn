@@ -18,7 +18,7 @@ from app.updown import model as md
 from tests.test_bitcoin import btc_db  # noqa: F401  (a fixture: fake price, news and candles for the forecast)
 
 DATA = Path(__file__).parent / "data" / "polymarket"
-S = Settings(updown_alert_prob=0.9, updown_min_edge=0.03, updown_alert_min_secs=45, updown_trust_min_bets=3)
+S = Settings(updown_enabled=True, updown_alert_prob=0.9, updown_min_edge=0.03, updown_alert_min_secs=45, updown_trust_min_bets=3)
 
 
 def load(name):
@@ -227,6 +227,9 @@ def test_live_tick_signal_placed_bet_resolution_and_the_vault(ud_db, monkeypatch
     bot = assistant.Bot(S.model_copy(update={"telegram_bot_token": "x", "telegram_chat_id": "42"}))
     monkeypatch.setattr(bot, "send", lambda chat, text: sent.append(text))
 
+    off = live.Live(S.model_copy(update={"updown_enabled": False}), http=None, notify=bot.notify_signal, say=bot.notify)
+    quiet = off.tick(now - 5)                       # switched off (the default since 2026-12-11): records, never trades or pings
+    assert quiet and all(x["p_model"] is not None and x["signal"] is None and "agents" not in x for x in quiet) and not sent
     lp = live.Live(S, http=None, notify=bot.notify_signal, say=bot.notify)
     snaps = lp.tick(now)
     by_min = {x["minutes"]: x for x in snaps}
@@ -341,6 +344,8 @@ def test_daily_plan_prices_every_target_against_the_forecast(btc_db, monkeypatch
         assert p["best"]["edge"] >= 0.05 and p["best"]["stake"] <= 20 * 0.30 + 1e-9
     text = daily.text(Settings(), p)
     assert "Daily plan for 2026-11-27" in text and "noon ET" in text and "Balance $20.00" in text
+    assert "BTC 5m/15m: switched off" in text and "5m/15m model:" not in text                  # off by default since 2026-12-11
+    assert "5m/15m model:" in daily.text(Settings(updown_enabled=True), p)
     assert daily.target_date(datetime(2026, 11, 27, 18, 0, tzinfo=timezone.utc)).isoformat() == "2026-11-28"   # after noon ET: tomorrow
 
 
