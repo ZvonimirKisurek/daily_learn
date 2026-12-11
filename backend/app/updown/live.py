@@ -451,10 +451,11 @@ class Live:
 
 
 def edge_may_trade(e: dict | None) -> bool:
-    """The edge agent trades only a model whose own walk-forward study beat the market (t > 1.65). Its P(Up) is still
-    logged on every tick, so the study can judge it; but a model that lost to the market does not get paper bets
-    (2026-12-11: such a model's agent won 18 of 52 at ~0.42, -35%, with the price 3.5c worse by the fill)."""
-    return bool(e) and bool(((e.get("metrics") or {}).get("verdict") or {}).get("beats_market"))
+    """The edge agent trades only a PROVEN model: its walk-forward study beat the market's log loss (t > 1.65) AND its
+    replayed bets made money beyond luck. Its P(Up) is still logged on every tick, so the study can judge it.
+    2026-12-11: a model that lost to the market won 18 of 52 at ~0.42 (-35%); and a log-loss win alone is not enough,
+    "market calibration" beat the market by 0.0007 (t 1.86, the best of five sets tried) while its bets lost 10-27%."""
+    return bool(e) and bool(((e.get("metrics") or {}).get("verdict") or {}).get("proven"))
 
 
 def _guests() -> int:

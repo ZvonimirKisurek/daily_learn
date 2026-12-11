@@ -188,6 +188,6 @@ def test_a_market_that_is_right_gives_no_bets_and_twap_baseline_matches_features
 def test_the_edge_agent_trades_only_a_model_that_beat_the_market():
     from app.updown.live import edge_may_trade
 
-    assert edge_may_trade({"metrics": {"verdict": {"beats_market": True}}})
-    assert not edge_may_trade({"metrics": {"verdict": {"beats_market": False}}})
+    assert edge_may_trade({"metrics": {"verdict": {"beats_market": True, "proven": True}}})
+    assert not edge_may_trade({"metrics": {"verdict": {"beats_market": True, "proven": False}}})
     assert not edge_may_trade({"metrics": {}}) and not edge_may_trade(None)
