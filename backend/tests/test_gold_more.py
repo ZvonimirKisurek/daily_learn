@@ -126,3 +126,14 @@ def test_daily_history_bars_feed_the_trend_rule_live(gold_db):  # noqa: F811
     now = float(recent.t[-1] + 60)
     combined = lp.with_history(recent, now)
     assert len(combined) == len(recent) + int((at.t < recent.t[0]).sum()) and np.all(np.diff(combined.t) > 0)
+
+
+def test_active_rules_include_a_setting_chosen_on_cheap_broker_costs():
+    rows = [{"rule": "donchian", "venue": "gate", "kind": "pre-registered", "params": {"n": 20, "hold": 240}},
+            {"rule": "donchian", "venue": "gate", "kind": "walk-forward", "params": None},
+            {"rule": "donchian", "venue": "cfd", "kind": "pre-registered", "params": {"n": 20, "hold": 240}},
+            {"rule": "donchian", "venue": "cfd", "kind": "walk-forward", "params": {"n": 55, "hold": 480}},
+            {"rule": "trend", "venue": "etf", "kind": "walk-forward", "params": {"lookback": 60}}]
+    act = research.active_rules({"rules": rows})
+    assert act == [{"rule": "donchian", "params": {"n": 20, "hold": 240}, "why": "pre-registered"},
+                   {"rule": "donchian", "params": {"n": 55, "hold": 480}, "why": "walk-forward (cfd)"}]

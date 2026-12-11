@@ -281,16 +281,17 @@ def run(months: int = 24, save: bool = False, with_ml: bool = True) -> dict:
 
 def active_rules(r: dict) -> list[dict]:
     """What the live shadow book trades: every pre-registered rule (a clean forward test, fixed today), plus the
-    walk-forward pick of the latest month where it differs."""
+    walk-forward pick of the latest month where it differs, chosen on Gate's costs or on a cheap broker's (the
+    "lowcost" agent's venue: since 2026-12-11 a setting that only pays at low costs is forward-tested too)."""
     out, seen = [], set()
     for row in r["rules"]:
-        if row["venue"] != "gate" or not row.get("params"):
+        if row["venue"] not in ("gate", "cfd") or not row.get("params"):
             continue
         key = (row["rule"], tuple(sorted(row["params"].items())))
         if key in seen:
             continue
         seen.add(key)
-        out.append({"rule": row["rule"], "params": row["params"], "why": row["kind"]})
+        out.append({"rule": row["rule"], "params": row["params"], "why": row["kind"] + ("" if row["venue"] == "gate" else f" ({row['venue']})")})
     return out
 
 

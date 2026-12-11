@@ -61,7 +61,8 @@ def new_signals(bars: gd.Bars, events, active: list[dict], now: float) -> list[t
 def add_pending(a: dict, s: gr.Signal, decided_at: int, qty: float) -> int:
     """One pending trade per agent; a rule trades a given minute once. Returns how many agents took it."""
     params = dict(a["params"], stop_d=s.stop, target_d=s.target, news=s.news, why=a.get("why"), overnight=s.overnight)
-    label = a["rule"] if a.get("why") == "pre-registered" else f"{a['rule']}/wf"
+    why = a.get("why") or ""
+    label = a["rule"] if why == "pre-registered" else f"{a['rule']}/wf" + ("-cfd" if why.endswith("(cfd)") else "")
     close_by = s.until if s.until else decided_at + s.hold * 60
     n = 0
     with get_pool().connection() as conn:
