@@ -36,6 +36,8 @@ class Agent:
     commission_oz: float = 0.0                         # per side, USD per ounce
     funding_8h: float = gr.VENUES["gate"].funding_8h   # perpetual funding when 00/08/16 UTC is crossed
     swap_day: float = 0.0                              # financing per 17:00 ET rollover
+    spread_add: float = 0.0  # live, priced on Gate's ~1-cent spread: half a broker's spread added on each side
+    broker: bool = False     # live: use the broker's own quotes (OANDA, optional) instead, when they are configured
 
     @property
     def venue(self) -> gr.Venue:
@@ -57,10 +59,12 @@ AGENTS = (
     Agent("pessimistic", 60, 0.30, 1.20, 0.0005, "60 s late, $0.30 worse, taker fee"),
     Agent("realistic", 15, 0.10, 0.60, 0.0005, "you placing the ping: 15 s late, $0.10 worse, taker fee"),
     Agent("optimistic", 0, 0.0, 0.0, 0.0002, "a bot: at once, no slippage, maker fee 0.02%"),
-    # Not Gate: a low-cost broker (raw-spread CFD type). Priced on Gate's quotes, whose spread is ~1 cent, so the broker's
-    # ~$0.50 spread is added as $0.25 slippage on each side; $0.035/oz commission per side; overnight swap ~7% a year.
-    Agent("lowcost", 15, 0.35, 0.85, 0.0, "a low-cost broker, not Gate: 15 s late, half a $0.50 spread + $0.10 worse, "
-          "$0.035/oz commission, swap overnight", commission_oz=0.035, funding_8h=0.0, swap_day=0.0002),
+    # Not Gate: a low-cost broker (raw-spread CFD type): $0.035/oz commission per side, overnight swap ~7% a year. Live it
+    # reads the broker's own quotes when an OANDA practice account is configured; otherwise Gate's quotes, whose spread is
+    # ~1 cent, widened by half a $0.50 broker spread on each side. In the replay the history's bid / ask already has a
+    # real ~$0.50 spread, so only the $0.10 slippage is added there (the same costs as the study's "cfd" venue).
+    Agent("lowcost", 15, 0.10, 0.60, 0.0, "a low-cost broker, not Gate: 15 s late, broker spread + $0.10 worse, "
+          "$0.035/oz commission, swap overnight", commission_oz=0.035, funding_8h=0.0, swap_day=0.0002, spread_add=0.25, broker=True),
 )
 BY_NAME = {a.name: a for a in AGENTS}
 PINGS = "realistic"
@@ -81,7 +85,8 @@ def replay(b, events, active: list[dict], since: int = 0) -> dict:
 def report(days: float = 7) -> dict:
     since = datetime.now(timezone.utc) - timedelta(days=days)
     with get_pool().connection() as conn:
-        rows = conn.execute("""select agent, rule, status, pnl, fees from gold_trades where signal_at >= %s""", (since,)).fetchall()
+        rows = conn.execute("""select agent, rule, status, pnl, fees, params->>'px' as px from gold_trades where signal_at >= %s""",
+                            (since,)).fetchall()
     out = {"days": days, "agents": {}}
     for a in AGENTS:
         mine = [r for r in rows if r["agent"] == a.name]
@@ -97,6 +102,7 @@ def report(days: float = 7) -> dict:
             "pnl": round(sum(float(r["pnl"]) for r in done), 2), "fees": round(sum(float(r["fees"] or 0) for r in done), 2),
             "open": sum(r["status"] in ("open", "pending") for r in mine), "missed": sum(r["status"] == "missed" for r in mine),
             "by_rule": {k: {**v, "pnl": round(v["pnl"], 2)} for k, v in sorted(by_rule.items())},
+            "on_broker_quotes": sum(r.get("px") == "broker" for r in done) if a.broker else None,
         }
     return out
 
@@ -119,6 +125,8 @@ def report_text(r: dict, study: dict | None = None) -> str:
             head += f", {a['open']} open"
         if a["missed"]:
             head += f", {a['missed']} missed"
+        if a.get("on_broker_quotes"):
+            head += f", {a['on_broker_quotes']} on the broker's real quotes"
         lines.append(head + ".")
         ranked = sorted(a["by_rule"].items(), key=lambda kv: kv[1]["pnl"], reverse=True)
         if ranked:

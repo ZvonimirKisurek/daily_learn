@@ -311,7 +311,7 @@ def test_three_agents_fill_the_same_signal_at_their_own_delay_slippage_and_fee(g
         rows = {r[0]: r[1:] for r in conn.execute("select agent, entry, exit, fees, pnl from gold_trades")}
     for name, (entry, exit_, fees, pnl) in rows.items():
         agent = ag.BY_NAME[name]
-        assert exit_ == pytest.approx(2994 - agent.slip)
+        assert exit_ == pytest.approx(2994 - agent.spread_add - agent.slip)
         assert fees == pytest.approx(agent.fee_rate * (entry + exit_) + 2 * agent.commission_oz)
         assert pnl == pytest.approx(exit_ - entry - fees)
     assert rows["optimistic"][3] > rows["realistic"][3] > rows["pessimistic"][3]

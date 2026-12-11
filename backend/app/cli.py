@@ -145,6 +145,14 @@ def _gold(args) -> int:
         if args.json:
             print(json.dumps(research._jsonable(r), indent=2, default=str))
         return 0
+    if args.cmd == "gold-history":
+        from app.gold import history
+        with httpx.Client(timeout=60) as http:
+            r = history.run(http, do_backfill=args.backfill)
+        print(history.report_text(r))
+        if args.json:
+            print(json.dumps(research._jsonable(r), indent=2, default=str))
+        return 0
     if args.cmd == "gold-live":
         if args.once:
             with httpx.Client(timeout=15) as http:
@@ -257,6 +265,9 @@ def main() -> int:
     gr_.add_argument("--save", action="store_true", help="save the report and the rules the shadow book should trade")
     gr_.add_argument("--no-ml", action="store_true", help="skip the logistic model (faster)")
     gr_.add_argument("--json", action="store_true")
+    gh = sub.add_parser("gold-history", help="gold: 20 years of daily candles, trend rules through bull and bear markets (out of sample)")
+    gh.add_argument("--backfill", action="store_true", help="first download the yearly daily candles from Dukascopy (2003 on)")
+    gh.add_argument("--json", action="store_true")
     gl = sub.add_parser("gold-live", help="gold: the shadow book on Gate XAU_USDT quotes (PAPER ONLY; its own container)")
     gl.add_argument("--once", action="store_true", help="one tick, printed, then exit")
     gt = sub.add_parser("gold-trades", help="gold: the three shadow agents' paper results per rule (same as /gold in Telegram)")

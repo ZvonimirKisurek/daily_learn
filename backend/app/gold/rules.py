@@ -130,6 +130,7 @@ class Signal:
     news: bool = False     # entry falls in the thin minutes after a release (more slippage)
     until: int | None = None   # close at this time instead of after `hold` bars (multi-day rules)
     overnight: bool = False    # held through the daily break and weekends (not closed at a gap in the data)
+    be: float | None = None    # once the trade is this many USD in profit, the stop moves to the entry (break-even)
 
 
 @dataclass(frozen=True)
@@ -241,8 +242,8 @@ def session(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
 def range_breakout(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
     """The Asian-range breakout published for gold EAs (mql5.com blog 777540, "London Breakout on Gold: 3.7 years of
     backtests"; and blog 782288, which found the Asian-range and London 30-minute breakouts held up out of sample
-    2025-26 while bounce/RSI systems failed). Their exact rules, translated from broker time to London time. Not
-    modelled: moving the stop to break-even at 1.5R (it can only lower the result here, so this is pessimistic)."""
+    2025-26 while bounce/RSI systems failed). Their exact rules, translated from broker time to London time, including
+    moving the stop to break-even at 1.5R (be_r)."""
     minute, day = local_clock(b.t, LDN)
     mid = b.mid
     out = []
@@ -257,7 +258,8 @@ def range_breakout(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
         for i in idx[(minute[idx] >= p["to"]) & (minute[idx] < p["last_entry"])]:
             if mid[i] > hi or mid[i] < lo:
                 stop = min(width, 0.006 * px)
-                out.append(Signal(int(i), 1 if mid[i] > hi else -1, stop, max(1, int(p["close"] - minute[i])), target=p["r"] * stop))
+                be = p["be_r"] * stop if p.get("be_r") else None
+                out.append(Signal(int(i), 1 if mid[i] > hi else -1, stop, max(1, int(p["close"] - minute[i])), target=p["r"] * stop, be=be))
                 break
     return out
 
@@ -332,11 +334,11 @@ RULES = {
     "session": (session, Rule("session", {"session": "asia", "side": 1},
                               {"session": list(SESSIONS), "side": [1, -1]})),
     "range_breakout": (range_breakout, Rule("range_breakout", {"from": 60, "to": 7 * 60, "last_entry": 15 * 60, "close": 20 * 60,
-                                                               "min_w": 0.30, "max_w": 1.60, "r": 2.5},
-                                            {"to": [7 * 60, 8 * 60], "min_w": [0.0, 0.30], "r": [1.5, 2.5]})),
+                                                               "min_w": 0.30, "max_w": 1.60, "r": 2.5, "be_r": 1.5},
+                                            {"to": [7 * 60, 8 * 60], "min_w": [0.0, 0.30], "r": [1.5, 2.5], "be_r": [None, 1.5]})),
     "donchian": (donchian, Rule("donchian", {"n": 20, "hold": 240}, {"n": [20, 55], "hold": [120, 240, 480]})),
     "trend": (trend, Rule("trend", {"at": 15 * 60 + 55, "lookback": 20, "days": 5, "stop_sd": 3.0, "long_only": False},
-                          {"lookback": [10, 20, 60], "days": [1, 5, 10], "long_only": [False, True]})),
+                          {"lookback": [10, 20, 60, 120, 250], "days": [1, 5, 10, 20], "long_only": [False, True]})),
 }
 DAILY_RULES = {"trend"}  # rules that read weeks of history: the live book feeds them daily bars (app/gold/live.py)
 
@@ -359,6 +361,7 @@ class Trade:
     mid: float     # USD per ounce at mid prices, no costs at all: what a chart "shows"
     costs: float   # fees + funding per ounce
     net: float     # gross - costs
+    risk: float = 0.0  # the stop distance at entry (USD per ounce): net / risk = the result in "R", risk units
 
 
 def _funding_crossings(t0: int, t1: int) -> int:
@@ -379,11 +382,12 @@ def simulate(b: Bars, sigs: list[Signal], venue: Venue, delay: int = 0) -> list[
     if n == 0:
         return []
     gaps = np.flatnonzero(np.diff(b.t) > GAP_S)  # bar k is the last before a gap
+    bar_s = int(np.median(np.diff(b.t[:500]))) if n > 1 else 60  # 60 for minute bars, 86400 for daily candles
     out: list[Trade] = []
     busy_until = -1
     for s in sorted(sigs, key=lambda x: x.i):
         e = s.i + 1 + delay
-        if e >= n or e <= busy_until or b.t[e] - b.t[s.i] > GAP_S:
+        if e >= n or e <= busy_until or (not s.overnight and b.t[e] - b.t[s.i] > GAP_S):
             continue
         if venue.long_only and s.side < 0:
             continue
@@ -407,6 +411,15 @@ def simulate(b: Bars, sigs: list[Signal], venue: Venue, delay: int = 0) -> list[
             hit_tgt = np.flatnonzero(b.al[w] <= entry - s.target) if s.target else np.zeros(0, int)
         ks = hit_stop[0] if len(hit_stop) else None
         kt = hit_tgt[0] if len(hit_tgt) else None
+        if s.be is not None:
+            hit_be = np.flatnonzero(b.bh[w] >= entry + s.be) if s.side > 0 else np.flatnonzero(b.al[w] <= entry - s.be)
+            kb = int(hit_be[0]) if len(hit_be) else None
+            if kb is not None and (ks is None or kb < ks) and (kt is None or kb < kt):
+                # from the NEXT bar on the stop sits at the entry (pessimistic: not within the bar that reached it)
+                w2 = slice(e + kb + 1, last + 1)
+                h2 = np.flatnonzero(b.bl[w2] <= entry) if s.side > 0 else np.flatnonzero(b.ah[w2] >= entry)
+                ks = kb + 1 + int(h2[0]) if len(h2) else None
+                stop_lv = entry
         if ks is not None and (kt is None or ks <= kt):
             k = e + ks
             if s.side > 0:
@@ -425,11 +438,11 @@ def simulate(b: Bars, sigs: list[Signal], venue: Venue, delay: int = 0) -> list[
         gross = s.side * (px - entry)
         # the same trade at mid prices with no slippage: add back the half spreads and the slippage paid
         mid_pnl = gross + (b.ao[e] - b.bo[e]) / 2 + (b.ac[k] - b.bc[k]) / 2 + slip + (venue.slip if reason != "target" else 0.0)
-        exit_t = int(b.t[k]) + 60
+        exit_t = int(b.t[k]) + min(bar_s, 86400)
         costs = (venue.fee_rate * (entry + px) + 2 * venue.commission_oz + venue.funding_8h * entry * _funding_crossings(int(b.t[e]), exit_t)
                  + venue.swap_day * entry * rollovers(int(b.t[e]), exit_t))
         out.append(Trade(int(b.t[s.i]), int(b.t[e]), exit_t, s.side, float(entry), float(px), reason,
-                         float(gross), float(mid_pnl), float(costs), float(gross - costs)))
+                         float(gross), float(mid_pnl), float(costs), float(gross - costs), float(s.stop)))
         busy_until = k
     return out
 
@@ -462,6 +475,7 @@ def stats(trades: list[Trade]) -> dict:
         "t_stat": round(float(net.mean() / sd * np.sqrt(len(net))), 2) if sd > 0 else 0.0,
         "mid_t": round(float(mid.mean() / mid.std(ddof=1) * np.sqrt(len(mid))), 2) if len(mid) > 1 and mid.std() > 0 else 0.0,
         "profit_factor": round(float(wins / losses), 2) if losses > 0 else None,
+        "r_avg": round(float(np.mean([t.net / t.risk for t in trades if t.risk > 0])), 3) if any(t.risk > 0 for t in trades) else None,
         "max_drawdown": round(dd, 2),
         "months": len(months),
         "months_positive": round(sum(v > 0 for v in months.values()) / len(months), 2),

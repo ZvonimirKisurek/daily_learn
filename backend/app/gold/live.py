@@ -9,8 +9,10 @@ closed; a signal becomes one pending trade per shadow agent (app/gold/agents.py)
 first quote after its own delay, at the ASK to buy / BID to sell plus its slippage, and closes on its stop (at the
 bid/ask, worse by its slippage), its target, its time limit, or when spot gold closes (daily break 17:00 ET, weekend):
 the history the rules were tested on has no such minutes, so the live book does not trade them either. Each agent's
-fee is charged on both sides, plus funding when a funding time (00/08/16 UTC) is crossed. Telegram pings (GOLD_ALERTS)
-follow the realistic agent only. Every few hours: the release calendar is refreshed (FRED + ForexFactory).
+fee is charged on both sides, plus funding when a funding time (00/08/16 UTC) is crossed. The "lowcost" agent trades a
+broker's own XAU/USD quotes when OANDA_API_TOKEN / OANDA_ACCOUNT_ID are set (a free practice account; prices only),
+else Gate's widened by a modelled broker spread. A rule with a break-even level moves its stop to the entry once the
+trade is that far in profit. Telegram pings (GOLD_ALERTS) follow the realistic agent only. Every few hours: the release calendar is refreshed (FRED + ForexFactory).
 """
 from __future__ import annotations
 
@@ -60,7 +62,7 @@ def new_signals(bars: gd.Bars, events, active: list[dict], now: float) -> list[t
 
 def add_pending(a: dict, s: gr.Signal, decided_at: int, qty: float) -> int:
     """One pending trade per agent; a rule trades a given minute once. Returns how many agents took it."""
-    params = dict(a["params"], stop_d=s.stop, target_d=s.target, news=s.news, why=a.get("why"), overnight=s.overnight)
+    params = dict(a["params"], stop_d=s.stop, target_d=s.target, news=s.news, why=a.get("why"), overnight=s.overnight, be_d=s.be)
     why = a.get("why") or ""
     label = a["rule"] if why == "pre-registered" else f"{a['rule']}/wf" + ("-cfd" if why.endswith("(cfd)") else "")
     close_by = s.until if s.until else decided_at + s.hold * 60
@@ -80,8 +82,21 @@ def add_pending(a: dict, s: gr.Signal, decided_at: int, qty: float) -> int:
     return n
 
 
-def step_trades(q: gd.Quote) -> list[dict]:
-    """Fill pending trades whose agent's delay has passed; close open trades on stop, target, time or market close."""
+BROKER_FRESH_S = 30  # a broker quote older than this is not used
+
+
+def agent_quote(agent: ag.Agent, q: gd.Quote, broker_q: gd.Quote | None) -> tuple[float, float, str]:
+    """The bid / ask this agent trades at: the broker's own quote for a broker agent when there is a fresh one, else
+    Gate's, widened by the agent's modelled broker spread."""
+    if agent.broker and broker_q is not None and abs(broker_q.t - q.t) <= BROKER_FRESH_S:
+        return broker_q.bid, broker_q.ask, "broker"
+    return q.bid - agent.spread_add, q.ask + agent.spread_add, "gate"
+
+
+def step_trades(q: gd.Quote, broker_q: gd.Quote | None = None) -> list[dict]:
+    """Fill pending trades whose agent's delay has passed; close open trades on stop, target, time or market close.
+    A rule with a break-even level (params be_d) has its stop moved to the entry once the trade is that far in profit
+    (from the next quote on, as in the replay)."""
     events = []
     is_open = bool(gr.spot_open(np.array([int(q.t)]))[0])
     with get_pool().connection() as conn:
@@ -89,6 +104,7 @@ def step_trades(q: gd.Quote) -> list[dict]:
         for t in rows:
             p, side = t["params"], t["side"]
             agent = ag.BY_NAME.get(t["agent"], ag.BY_NAME["realistic"])
+            bid, ask, src = agent_quote(agent, q, broker_q)
             base = {"id": t["id"], "agent": agent.name, "rule": t["rule"], "side": side}
             if t["status"] == "pending":
                 if q.t >= t["close_by"].timestamp() or not is_open:
@@ -97,28 +113,32 @@ def step_trades(q: gd.Quote) -> list[dict]:
                 if q.t < t["signal_at"].timestamp() + agent.delay_s:
                     continue
                 slip = agent.news_slip if p.get("news") else agent.slip
-                entry = q.ask + slip if side > 0 else q.bid - slip
+                entry = ask + slip if side > 0 else bid - slip
                 stop = entry - side * p["stop_d"]
                 target = entry + side * p["target_d"] if p.get("target_d") else None
-                conn.execute("""update gold_trades set status = 'open', opened_at = to_timestamp(%s), entry = %s, stop = %s, target = %s
-                                where id = %s""", (q.t, entry, stop, target, t["id"]))
+                conn.execute("""update gold_trades set status = 'open', opened_at = to_timestamp(%s), entry = %s, stop = %s, target = %s,
+                                params = params || %s where id = %s""", (q.t, entry, stop, target, Jsonb({"px": src}), t["id"]))
                 events.append({**base, "event": "open", "price": round(entry, 2), "stop": round(stop, 2),
                                "close_by": t["close_by"]})
                 continue
-            px = q.bid if side > 0 else q.ask
+            px = bid if side > 0 else ask
             reason = None
             overnight = bool(p.get("overnight"))
             if overnight and not is_open and q.t < t["close_by"].timestamp():
                 continue  # a multi-day trade waits through the break and the weekend: Gate's weekend quotes have no market behind them
-            if (side > 0 and q.bid <= t["stop"]) or (side < 0 and q.ask >= t["stop"]):
+            if (side > 0 and bid <= t["stop"]) or (side < 0 and ask >= t["stop"]):
                 reason, exit_px = "stop", px - side * agent.slip
-            elif t["target"] is not None and ((side > 0 and q.bid >= t["target"]) or (side < 0 and q.ask <= t["target"])):
+            elif t["target"] is not None and ((side > 0 and bid >= t["target"]) or (side < 0 and ask <= t["target"])):
                 reason, exit_px = "target", t["target"]
             elif q.t >= t["close_by"].timestamp():
                 reason, exit_px = "time", px - side * agent.slip
             elif not is_open and not overnight:
                 reason, exit_px = "market close", px - side * agent.slip
             if not reason:
+                be = p.get("be_d")
+                if be and side * (t["stop"] - t["entry"]) < 0 and side * (px - t["entry"]) >= be:
+                    conn.execute("update gold_trades set stop = entry where id = %s", (t["id"],))
+                    events.append({**base, "event": "break-even", "price": round(px, 2), "stop": round(t["entry"], 2)})
                 continue
             fees = agent.costs(t["entry"], exit_px, int(t["opened_at"].timestamp()), int(q.t)) * t["qty_oz"]
             pnl = side * (exit_px - t["entry"]) * t["qty_oz"] - fees
@@ -141,6 +161,7 @@ class Live:
         self.calendar_at = 0.0
         self.history: gd.Bars | None = None
         self.history_at = 0.0
+        self.broker_retry_at = 0.0
         self.bot = None
         if s.gold_alerts:
             from app import assistant
@@ -158,11 +179,25 @@ class Live:
         if minute != self.last_minute:
             self.last_minute = minute
             out["signals"] = self.on_minute(q.t)
-        ev = step_trades(q)
+        bq = self.broker_quote(q.t)
+        if bq is not None:
+            out["broker"] = {"bid": bq.bid, "ask": bq.ask, "spread": round(bq.ask - bq.bid, 3)}
+        ev = step_trades(q, bq)
         if ev:
             out["trades"] = ev
             self.alert(ev)
         return out
+
+    def broker_quote(self, now: float) -> gd.Quote | None:
+        """The broker's XAU/USD quote for the lowcost agent, when OANDA is configured. After a failure (or while the
+        market is closed) it is asked again a minute later, not every tick."""
+        if not self.s.oanda_api_token or not self.s.oanda_account_id or now < self.broker_retry_at:
+            return None
+        bq = gd.oanda_quote(self.http, self.s.oanda_api_token, self.s.oanda_account_id, self.s.oanda_practice)
+        if bq is None:
+            self.broker_retry_at = now + 60
+            return None
+        return gd.Quote(now, bq.bid, bq.ask, bq.bid_sz, bq.ask_sz)
 
     def on_minute(self, now: float) -> int:
         if now - self.calendar_at > 6 * 3600:
@@ -196,7 +231,7 @@ class Live:
         if now - self.history_at > 6 * 3600 or self.history is None:
             self.history_at = now
             minutes = sorted({a["params"].get("at", 15 * 60 + 55) for a in self.active if a["rule"] in gr.DAILY_RULES})
-            self.history = gd.load_bars_at("XAUUSD", _utc(now) - timedelta(days=150), _utc(now), minutes)
+            self.history = gd.load_bars_at("XAUUSD", _utc(now) - timedelta(days=400), _utc(now), minutes)  # 250 trading days back
         h = self.history
         keep = h.t < bars.t[0]
         return gd.Bars(*(np.r_[getattr(h, f)[keep], getattr(bars, f)] for f in gd.FIELDS))
@@ -208,7 +243,7 @@ class Live:
         if get_state("gold_muted") or get_state("paused"):
             return
         for e in events:
-            if e["agent"] != ag.PINGS:
+            if e["agent"] != ag.PINGS or e["event"] == "break-even":  # fewer messages: only opens and closes
                 continue
             try:
                 self.bot.notify(alert_text(e, self.s.bitcoin_bet_timezone))

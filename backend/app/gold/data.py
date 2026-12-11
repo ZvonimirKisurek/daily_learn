@@ -252,6 +252,30 @@ def gate_contract(http: httpx.Client, contract: str = GATE_CONTRACT) -> dict:
     return r.json()
 
 
+OANDA_HOSTS = {True: "https://api-fxpractice.oanda.com", False: "https://api-fxtrade.oanda.com"}
+
+
+def oanda_quote(http: httpx.Client, token: str, account: str, practice: bool = True, instrument: str = "XAU_USD") -> Quote | None:
+    """A broker's best bid / ask for spot gold (OANDA v20 pricing, read-only). None when not configured, not tradeable
+    (market closed) or unreachable: the caller then falls back to Gate's quote. The token never leaves this call."""
+    if not token or not account:
+        return None
+    try:
+        r = http.get(f"{OANDA_HOSTS[bool(practice)]}/v3/accounts/{account}/pricing", params={"instruments": instrument},
+                     headers={"Authorization": f"Bearer {token}", **UA}, timeout=10)
+        r.raise_for_status()
+        p = (r.json().get("prices") or [None])[0]
+    except (httpx.HTTPError, ValueError) as exc:
+        log.warning("oanda pricing failed: %s", type(exc).__name__)  # never the URL or headers (they hold the account / token)
+        return None
+    if not p or not p.get("bids") or not p.get("asks") or p.get("tradeable") is False or p.get("status", "tradeable") != "tradeable":
+        return None
+    bid, ask = float(p["bids"][0]["price"]), float(p["asks"][0]["price"])
+    if bid <= 0 or ask < bid:
+        return None
+    return Quote(time.time(), bid, ask, float(p["bids"][0].get("liquidity") or 0), float(p["asks"][0].get("liquidity") or 0))
+
+
 def save_quote(q: Quote) -> None:
     with get_pool().connection() as conn:
         conn.execute("""insert into gold_quotes (t, bid, ask, mark, funding, bid_sz, ask_sz)

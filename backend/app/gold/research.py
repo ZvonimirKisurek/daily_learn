@@ -87,6 +87,54 @@ def drift_avg(trades: list[gr.Trade], drift_s: float) -> float:
     return float(np.mean([t.side * drift_s * (t.exit_t - t.entry_t) for t in trades])) if trades else 0.0
 
 
+def luck_bar(n_tests: int, alpha: float = 0.05) -> float:
+    """The t a result needs when n_tests rows were tried: one-sided Bonferroni at 5% (never below GATE's 2.0). With
+    ~35 rule/venue rows the bar is ~3.0: one row in twenty passes t >= 2 by luck alone, so 35 tries would 'find' about two."""
+    from statistics import NormalDist
+    return round(max(GATE["min_t"], NormalDist().inv_cdf(1 - alpha / max(1, n_tests))), 2)
+
+
+def apply_luck_bar(rows: list[dict]) -> float:
+    """Re-judge every row against the bar for the number of rows that could be judged (>= min_n trades)."""
+    bar = luck_bar(sum(r.get("n", 0) >= GATE["min_n"] for r in rows))
+    for r in rows:
+        if r.get("n", 0) >= GATE["min_n"] and r["verdict"].startswith("CANDIDATE") and r["t_stat"] < bar:
+            r["verdict"] = f"promising (t {r['t_stat']} >= 2) but under the luck bar t >= {bar} for this many tests"
+    return bar
+
+
+def portfolio(trades: list[gr.Trade], account: float = 10_000.0, risk_pct: float = 0.5, day_stop_pct: float = 2.0) -> dict:
+    """Run trades as one account: each trade sized to lose `risk_pct` of the starting account at its stop (ounces =
+    risk / stop distance), and no new trade on a UTC day once that day's closed trades lost `day_stop_pct`. No
+    compounding, so years are comparable. Returns % a year, worst drawdown %, monthly Sharpe and months positive."""
+    if not trades:
+        return {"n": 0}
+    risk = account * risk_pct / 100
+    taken: list[tuple[int, int, float]] = []  # (entry_t, exit_t, pnl USD)
+    for tr in sorted(trades, key=lambda x: x.entry_t):
+        if tr.risk <= 0:
+            continue
+        day = tr.entry_t // 86400
+        lost = sum(p for e, x, p in taken if e // 86400 == day and x <= tr.entry_t)
+        if lost <= -account * day_stop_pct / 100:
+            continue
+        taken.append((tr.entry_t, tr.exit_t, tr.net * risk / tr.risk))
+    if not taken:
+        return {"n": 0}
+    by_exit = sorted(taken, key=lambda x: x[1])
+    eq = np.cumsum([p for _, _, p in by_exit])
+    dd = float((np.maximum.accumulate(np.r_[0.0, eq]) - np.r_[0.0, eq]).max())
+    months: dict[str, float] = {}
+    for _, x, p in by_exit:
+        m = datetime.fromtimestamp(x, tz=timezone.utc).strftime("%Y-%m")
+        months[m] = months.get(m, 0.0) + p
+    mv = np.array(list(months.values()))
+    years = max((by_exit[-1][1] - min(e for e, _, _ in taken)) / (365.25 * 86400), 1 / 12)
+    return {"n": len(taken), "skipped_by_day_stop": len(trades) - len(taken), "pct_per_year": round(float(eq[-1]) / account * 100 / years, 2),
+            "max_drawdown_pct": round(dd / account * 100, 2), "sharpe": round(float(mv.mean() / mv.std(ddof=1) * np.sqrt(12)), 2) if len(mv) > 1 and mv.std() > 0 else None,
+            "months_positive": round(float((mv > 0).mean()), 2)}
+
+
 def verdict(st: dict, stressed: float, stable: bool = True, drift: float = 0.0) -> str:
     if st.get("n", 0) < GATE["min_n"]:
         return "too few trades to judge"
@@ -202,6 +250,7 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
     drift_s = hold_gain / max(1, int(b.t[-1]) - int(b.t[min(j0, len(b) - 1)])) if len(b) else 0.0
     train_s = TRAIN_MONTHS * 30 * 86400
     rows = []
+    wf_trades: dict[str, list[gr.Trade]] = {}
     for name, (_, rule) in gr.RULES.items():
         settings = rule.settings()
         sig_by = [(p, gr.signals(name, b, events, p)) for p in settings]
@@ -210,6 +259,7 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
             by_setting = [(p, gr.simulate(b, s, v)) for p, s in sig_by]
             pre = [t for t in gr.simulate(b, default_sigs, v) if t.entry_t >= t_first]
             wf, picks = walk_forward(by_setting, test_months, train_s)
+            wf_trades.setdefault(vname, []).extend(wf)
             for kind, trades in (("pre-registered", pre), ("walk-forward", wf)):
                 st = gr.stats(trades)
                 stressed = cost_stress(trades)
@@ -235,6 +285,7 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
                 dr = drift_avg(r[vname], drift_s)
                 ml.append({"rule": f"ml {label}", "venue": vname, "kind": "walk-forward", **st, "net_cost_x1.5": round(stressed, 3),
                            "drift_avg": round(dr, 3), "verdict": verdict(st, stressed, halves_positive(r[vname]), dr), "logloss": r["logloss"], "logloss_base": r["logloss_base"]})
+    bar = apply_luck_bar(rows + ml)
     from app.gold import agents as ag
     pre = [{"rule": n, "params": rule.default} for n, (_, rule) in gr.RULES.items()]
     test = b.slice(int(np.searchsorted(b.t, t_first - 2 * 86400)), len(b))  # the rules look back at most ~1 day
@@ -242,7 +293,8 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
     cands = [x for x in rows + ml if x["verdict"].startswith("CANDIDATE")]
     summary = (f"{len(cands)} candidate(s): " + ", ".join(f"{c['rule']} on {c['venue']} ({c['kind']})" for c in cands)
                if cands else "nothing survives costs out of sample")
-    return {"rules": rows, "ml": ml, "agents": replay, "verdict": summary,
+    return {"rules": rows, "ml": ml, "agents": replay, "verdict": summary, "luck_bar": bar, "tests": sum(r.get("n", 0) >= GATE["min_n"] for r in rows + ml),
+            "portfolio": {v: portfolio(tr) for v, tr in wf_trades.items()},
             "buy_hold": {"usd_per_oz": round(hold_gain, 2), "pct": round(hold_gain / float(b.mid[j0]) * 100, 1) if j0 < len(b) else None}}
 
 
@@ -324,13 +376,14 @@ def report_text(r: dict) -> str:
              "financing; hold = what the same time in the market made from the test period's trend alone (buy-and-hold"
              + (f": {r['buy_hold']['usd_per_oz']:+.0f} USD/oz, {r['buy_hold']['pct']:+.0f}% over the test months)." if r.get("buy_hold") else ")."),
              "",
-             f"{'rule':<34}{'venue':<6}{'kind':<16}{'n':>5}{'win%':>6}{'mid':>8}{'cost':>7}{'net':>8}{'hold':>7}{'t':>6}{'mo+':>5}  verdict"]
+             f"{'rule':<34}{'venue':<6}{'kind':<16}{'n':>5}{'win%':>6}{'mid':>8}{'cost':>7}{'net':>8}{'hold':>7}{'R':>6}{'t':>6}{'mo+':>5}  verdict"]
     for row in r["rules"] + r.get("ml", []):
         if not row.get("n"):
             lines.append(f"{row['rule']:<34}{row['venue']:<6}{row['kind']:<16}{0:>5}  no trades")
             continue
         lines.append(f"{row['rule']:<34}{row['venue']:<6}{row['kind']:<16}{row['n']:>5}{row['win_rate'] * 100:>6.0f}"
-                     f"{row['mid_avg']:>8.2f}{row['cost_avg']:>7.2f}{row['net_avg']:>8.2f}{row.get('drift_avg', 0.0):>7.2f}{row['t_stat']:>6.1f}"
+                     f"{row['mid_avg']:>8.2f}{row['cost_avg']:>7.2f}{row['net_avg']:>8.2f}{row.get('drift_avg', 0.0):>7.2f}"
+                     f"{row['r_avg'] if row.get('r_avg') is not None else 0.0:>6.2f}{row['t_stat']:>6.1f}"
                      f"{row['months_positive'] * 100:>5.0f}  {row['verdict']}")
     for row in r.get("ml", []):
         if row["venue"] == "gate" and row.get("logloss"):
@@ -340,6 +393,15 @@ def report_text(r: dict) -> str:
         lines += ["", "The three shadow agents replayed on the pre-registered rules (Gate, USD per oz per trade, net):"]
         for name, by in r["agents"].items():
             lines.append(f"  {name:<12}" + "  ".join(f"{k} {v['net_avg']:+.2f} ({v['n']})" if v.get("n") else f"{k} -" for k, v in by.items()))
+    if r.get("luck_bar"):
+        lines += ["", f"Luck bar: {r['tests']} rows could be judged, so a real edge needs t >= {r['luck_bar']} (at t >= 2 about one row in"
+                      " twenty passes by chance)."]
+    if r.get("portfolio"):
+        lines += ["", "All walk-forward picks run as ONE account per venue ($10,000, each trade risks 0.5% at its stop, no new trade"
+                      " after -2% in a day):"]
+        for v, pf in r["portfolio"].items():
+            lines.append(f"  {v:<5} " + (f"{pf['n']} trades, {pf['pct_per_year']:+.1f}% a year, worst drawdown {pf['max_drawdown_pct']:.1f}%,"
+                                         f" Sharpe {pf['sharpe']}, {pf['months_positive'] * 100:.0f}% of months positive" if pf.get("n") else "no trades"))
     cands = [x for x in r["rules"] + r.get("ml", []) if x["verdict"].startswith("CANDIDATE")]
     lines += ["", "Verdict: " + (r.get("verdict", "") + ". Next: the live shadow agents on Gate quotes must confirm them (>= 30 trades)."
                                  if cands else "nothing survives costs out of sample. Do not trade real money; keep the shadow agents running.")]

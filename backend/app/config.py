@@ -176,6 +176,11 @@ class Settings(BaseSettings):
     gold_qty_oz: float = 1.0  # paper position size in ounces (1 oz ~ one 0.01-lot CFD)
     gold_alerts: bool = True  # Telegram ping (marked PAPER) when the realistic gold agent opens or closes a trade
     fred_api_key: str = ""  # free key from fred.stlouisfed.org: exact NFP / CPI release dates for the study
+    # Optional: a broker's real XAU/USD quotes for the "lowcost" agent (an OANDA practice account is free; read-only
+    # pricing, no order is ever sent). Empty = the agent keeps pricing on Gate's quotes plus a modelled $0.50 spread.
+    oanda_api_token: str = ""
+    oanda_account_id: str = ""
+    oanda_practice: bool = True  # api-fxpractice.oanda.com (demo); false = api-fxtrade.oanda.com (a live account's prices)
     # --- Short-term Up/Down markets (Polymarket 5m / 15m) and the Telegram assistant (app/updown, app/assistant) ---
     updown_tick_seconds: int = 10  # the live loop looks at both markets this often
     updown_alert_prob: float = 0.90  # ping only when the model gives one side at least this...
