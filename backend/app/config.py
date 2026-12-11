@@ -154,6 +154,9 @@ class Settings(BaseSettings):
     bitcoin_live_news_minutes: int = 5  # refetch the news feeds at most this often
     bitcoin_live_min_minutes: int = 30  # never start live forecasts closer together than this
     bitcoin_live_max_age_hours: float = 6  # with the page open, refresh a forecast older than this even without news
+    # The morning message's best bet on Polymarket's daily "Bitcoin above" ladder (and its stake and balance requests).
+    # Off since 2026-12-11: the owner stopped all BTC betting (no proven edge). True turns the daily bet back on.
+    bitcoin_daily_bet: bool = False
     bitcoin_background_forecast: bool = False  # true = also run the 09:00 scheduled forecast when nobody is looking
     # --- Bitcoin bet advisor (bitcoin/betting.py): a daily binary bet "BTC above $K at settlement" ---
     bitcoin_bet_min_edge: float = 0.03  # our probability must beat the cost of a side (1 / its multiplier) by this much

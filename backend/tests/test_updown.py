@@ -342,10 +342,13 @@ def test_daily_plan_prices_every_target_against_the_forecast(btc_db, monkeypatch
     assert probs == sorted(probs, reverse=True) and probs[0] > 0.95 and probs[-1] < 0.05    # higher targets are less likely
     if p["best"]:
         assert p["best"]["edge"] >= 0.05 and p["best"]["stake"] <= 20 * 0.30 + 1e-9
-    text = daily.text(Settings(), p)
+    text = daily.text(Settings(bitcoin_daily_bet=True), p)
     assert "Daily plan for 2026-11-27" in text and "noon ET" in text and "Balance $20.00" in text
     assert "BTC 5m/15m: switched off" in text and "5m/15m model:" not in text                  # off by default since 2026-12-11
-    assert "5m/15m model:" in daily.text(Settings(updown_enabled=True), p)
+    assert "5m/15m model:" in daily.text(Settings(updown_enabled=True), p) and "Daily BTC bet: switched off" in daily.text(Settings(updown_enabled=True), p)
+    off = daily.text(Settings(), p)                                               # all BTC betting off (the default since 2026-12-11)
+    assert "BTC betting is switched off" in off and "noon ET" not in off and "balance" not in off.lower()
+    assert daily.text(Settings(), p, chat="777").startswith("BTC betting is switched off")
     assert daily.target_date(datetime(2026, 11, 27, 18, 0, tzinfo=timezone.utc)).isoformat() == "2026-11-28"   # after noon ET: tomorrow
 
 

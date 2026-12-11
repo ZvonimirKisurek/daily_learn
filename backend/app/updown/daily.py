@@ -110,13 +110,26 @@ def agents_report(btc: bool = True) -> list[str]:
     return out
 
 
+def betting_on(s: Settings) -> bool:
+    """Any BTC betting left: the daily ladder bet or the 5m/15m signals (both off since 2026-12-11)."""
+    return s.bitcoin_daily_bet or s.updown_enabled
+
+
 def text(s: Settings, p: dict, chat: str | None = None) -> str:
     """The morning message, for the owner (chat None) or another Telegram user (stake and bankroll from their ledger)."""
+    if not betting_on(s):
+        if chat is not None:
+            return "BTC betting is switched off (no proven edge over the market), so there is no daily plan."
+        return "\n".join([f"Good morning. Daily report for {p.get('date') or datetime.now(timezone.utc).date().isoformat()}",
+                          "BTC betting is switched off (the 5m/15m signals and the daily bet): no proven edge over the market.",
+                          *agents_report(btc=False)])
     st = bankroll.latest(chat)
     if chat is not None and p.get("best"):
         p = p | {"best": p["best"] | _stake(s, p["best"], st["active"] if st else 0.0)}
     lines = [f"Good morning. Daily plan for {p['date']}"]
-    if p.get("error"):
+    if not s.bitcoin_daily_bet:
+        lines.append("Daily BTC bet: switched off.")
+    elif p.get("error"):
         lines.append(f"Daily market: {p['error']}")
     else:
         f = p["forecast"]
@@ -191,9 +204,9 @@ def maybe_send(s: Settings, bot, ts: float) -> None:
     def work() -> None:
         try:
             with pm.client(s) as http:
-                p = refresh(s, http, forecast=due_daily)
-            if due_daily and bot:
-                bot.broadcast(lambda ledger: text(s, p, ledger))
+                p = refresh(s, http, forecast=due_daily and s.bitcoin_daily_bet)  # the daily Claude forecast only feeds the bet
+            if due_daily and bot:  # with all BTC betting off, only the owner gets a (gold) report; guests get nothing
+                bot.broadcast(lambda ledger: text(s, p, ledger) if ledger is None or betting_on(s) else "")
         except Exception:  # noqa: BLE001
             log.exception("daily plan failed")
         finally:
