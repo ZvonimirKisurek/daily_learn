@@ -203,6 +203,21 @@ def load_bars(symbol: str, start: datetime, end: datetime, source: str = "dukasc
     return Bars.from_rows([tuple(r.values()) for r in rows])
 
 
+def load_bars_at(symbol: str, start: datetime, end: datetime, ny_minutes: list[int], source: str = "dukascopy") -> Bars:
+    """Only the bars that open at the given New York minutes of the day (one bar per day per minute): what a daily rule
+    needs from weeks of history, without loading every minute."""
+    if not ny_minutes:
+        return Bars.from_rows([])
+    with get_pool().connection() as conn:
+        rows = conn.execute(
+            """select t, bo, bh, bl, bc, ao, ah, al, ac from gold_bars_1m
+               where symbol = %s and source = %s and t >= %s and t < %s
+                 and (extract(hour from t at time zone 'America/New_York') * 60
+                      + extract(minute from t at time zone 'America/New_York'))::int = any(%s)
+               order by t""", (symbol, source, start, end, list(ny_minutes))).fetchall()
+    return Bars.from_rows([tuple(r.values()) for r in rows])
+
+
 # ----------------------------------------------------------------------------------------------- Gate (live)
 @dataclass(frozen=True)
 class Quote:

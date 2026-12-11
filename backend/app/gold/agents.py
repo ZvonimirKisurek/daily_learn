@@ -1,4 +1,5 @@
-"""Three gold shadow agents: the same signals, three ways of getting filled on Gate. No money moves.
+"""Gold shadow agents: the same signals, four ways of getting filled. No money moves. Three on Gate, and since
+2026-12-11 a fourth, "lowcost", that pays what a cheap broker charges instead of Gate's 0.05% fee.
 
                   filled                                  slippage (after a release)   fee per side
     pessimistic   60 s after the signal                   $0.30 ($1.20)                0.05% taker
@@ -32,10 +33,19 @@ class Agent:
     news_slip: float    # ...in the first minutes after a macro release
     fee_rate: float     # per side, on notional
     about: str
+    commission_oz: float = 0.0                         # per side, USD per ounce
+    funding_8h: float = gr.VENUES["gate"].funding_8h   # perpetual funding when 00/08/16 UTC is crossed
+    swap_day: float = 0.0                              # financing per 17:00 ET rollover
 
     @property
     def venue(self) -> gr.Venue:
-        return gr.Venue(self.name, self.fee_rate, 0.0, self.slip, self.news_slip, gr.VENUES["gate"].funding_8h, 0.01, self.about)
+        return gr.Venue(self.name, self.fee_rate, self.commission_oz, self.slip, self.news_slip, self.funding_8h, 0.01, self.about,
+                        swap_day=self.swap_day)
+
+    def costs(self, entry: float, exit_: float, t0: int, t1: int) -> float:
+        """Fees, commission and financing per ounce for a trade held from t0 to t1 (the same sum the replay charges)."""
+        return (self.fee_rate * (entry + exit_) + 2 * self.commission_oz + self.funding_8h * entry * gr._funding_crossings(t0, t1)
+                + self.swap_day * entry * gr.rollovers(t0, t1))
 
     @property
     def delay_bars(self) -> int:
@@ -47,6 +57,10 @@ AGENTS = (
     Agent("pessimistic", 60, 0.30, 1.20, 0.0005, "60 s late, $0.30 worse, taker fee"),
     Agent("realistic", 15, 0.10, 0.60, 0.0005, "you placing the ping: 15 s late, $0.10 worse, taker fee"),
     Agent("optimistic", 0, 0.0, 0.0, 0.0002, "a bot: at once, no slippage, maker fee 0.02%"),
+    # Not Gate: a low-cost broker (raw-spread CFD type). Priced on Gate's quotes, whose spread is ~1 cent, so the broker's
+    # ~$0.50 spread is added as $0.25 slippage on each side; $0.035/oz commission per side; overnight swap ~7% a year.
+    Agent("lowcost", 15, 0.35, 0.85, 0.0, "a low-cost broker, not Gate: 15 s late, half a $0.50 spread + $0.10 worse, "
+          "$0.035/oz commission, swap overnight", commission_oz=0.035, funding_8h=0.0, swap_day=0.0002),
 )
 BY_NAME = {a.name: a for a in AGENTS}
 PINGS = "realistic"

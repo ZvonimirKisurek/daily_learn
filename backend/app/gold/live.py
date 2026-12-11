@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
+from psycopg.errors import CheckViolation
 from psycopg.types.json import Jsonb
 
 from app.config import Settings, get_settings
@@ -32,7 +33,6 @@ from app.gold import research
 from app.gold import rules as gr
 
 log = logging.getLogger(__name__)
-VENUE = gr.VENUES["gate"]
 LOOKBACK = timedelta(hours=30)  # bars the rules read (the breakout range and the 18:00 ET day open need ~1 day)
 
 
@@ -60,15 +60,21 @@ def new_signals(bars: gd.Bars, events, active: list[dict], now: float) -> list[t
 
 def add_pending(a: dict, s: gr.Signal, decided_at: int, qty: float) -> int:
     """One pending trade per agent; a rule trades a given minute once. Returns how many agents took it."""
-    params = dict(a["params"], stop_d=s.stop, target_d=s.target, news=s.news, why=a.get("why"))
+    params = dict(a["params"], stop_d=s.stop, target_d=s.target, news=s.news, why=a.get("why"), overnight=s.overnight)
     label = a["rule"] if a.get("why") == "pre-registered" else f"{a['rule']}/wf"
+    close_by = s.until if s.until else decided_at + s.hold * 60
     n = 0
     with get_pool().connection() as conn:
         for agent in ag.AGENTS:
-            r = conn.execute("""insert into gold_trades (agent, rule, params, side, signal_at, close_by, qty_oz)
-                                values (%s, %s, %s, %s, to_timestamp(%s), to_timestamp(%s), %s)
-                                on conflict (agent, rule, signal_at) do nothing returning id""",
-                             (agent.name, label, Jsonb(params), s.side, decided_at, decided_at + s.hold * 60, qty)).fetchone()
+            try:
+                with conn.transaction():
+                    r = conn.execute("""insert into gold_trades (agent, rule, params, side, signal_at, close_by, qty_oz)
+                                        values (%s, %s, %s, %s, to_timestamp(%s), to_timestamp(%s), %s)
+                                        on conflict (agent, rule, signal_at) do nothing returning id""",
+                                     (agent.name, label, Jsonb(params), s.side, decided_at, close_by, qty)).fetchone()
+            except CheckViolation:  # an agent added in code before its migration (28 for "lowcost") was applied
+                log.warning("gold agent %s is not allowed in gold_trades yet: apply the latest migration", agent.name)
+                continue
             n += r is not None
     return n
 
@@ -100,18 +106,20 @@ def step_trades(q: gd.Quote) -> list[dict]:
                 continue
             px = q.bid if side > 0 else q.ask
             reason = None
+            overnight = bool(p.get("overnight"))
+            if overnight and not is_open and q.t < t["close_by"].timestamp():
+                continue  # a multi-day trade waits through the break and the weekend: Gate's weekend quotes have no market behind them
             if (side > 0 and q.bid <= t["stop"]) or (side < 0 and q.ask >= t["stop"]):
                 reason, exit_px = "stop", px - side * agent.slip
             elif t["target"] is not None and ((side > 0 and q.bid >= t["target"]) or (side < 0 and q.ask <= t["target"])):
                 reason, exit_px = "target", t["target"]
             elif q.t >= t["close_by"].timestamp():
                 reason, exit_px = "time", px - side * agent.slip
-            elif not is_open:
+            elif not is_open and not overnight:
                 reason, exit_px = "market close", px - side * agent.slip
             if not reason:
                 continue
-            fees = (agent.fee_rate * (t["entry"] + exit_px)
-                    + VENUE.funding_8h * t["entry"] * gr._funding_crossings(int(t["opened_at"].timestamp()), int(q.t))) * t["qty_oz"]
+            fees = agent.costs(t["entry"], exit_px, int(t["opened_at"].timestamp()), int(q.t)) * t["qty_oz"]
             pnl = side * (exit_px - t["entry"]) * t["qty_oz"] - fees
             conn.execute("""update gold_trades set status = 'closed', closed_at = to_timestamp(%s), exit = %s, exit_reason = %s,
                             fees = %s, pnl = %s where id = %s""", (q.t, exit_px, reason, fees, pnl, t["id"]))
@@ -130,6 +138,8 @@ class Live:
         self.active: list[dict] = []
         self.active_at = 0.0
         self.calendar_at = 0.0
+        self.history: gd.Bars | None = None
+        self.history_at = 0.0
         self.bot = None
         if s.gold_alerts:
             from app import assistant
@@ -169,10 +179,26 @@ class Live:
         if len(bars):
             bars = _keep(bars, gr.spot_open(bars.t))  # the same minutes the history has
         events = np.array([int(e["at"].timestamp()) for e in cal.load(_utc(now) - LOOKBACK, _utc(now) + timedelta(days=1))], dtype=np.int64)
+        intraday = [a for a in self.active if a["rule"] not in gr.DAILY_RULES]
+        daily = [a for a in self.active if a["rule"] in gr.DAILY_RULES]
+        found = new_signals(bars, events, intraday, now)
+        if daily and len(bars):
+            found += new_signals(self.with_history(bars, now), events, daily, now)
         n = 0
-        for a, s, decided in new_signals(bars, events, self.active, now):
+        for a, s, decided in found:
             n += add_pending(a, s, decided, self.s.gold_qty_oz)
         return n
+
+    def with_history(self, bars: gd.Bars, now: float) -> gd.Bars:
+        """The live bars with one bar per past day in front (the stored history's bar at each daily rule's decision
+        minute), so a rule that compares today with weeks ago can run on ~30 hours of Gate quotes. Refreshed every 6 h."""
+        if now - self.history_at > 6 * 3600 or self.history is None:
+            self.history_at = now
+            minutes = sorted({a["params"].get("at", 15 * 60 + 55) for a in self.active if a["rule"] in gr.DAILY_RULES})
+            self.history = gd.load_bars_at("XAUUSD", _utc(now) - timedelta(days=150), _utc(now), minutes)
+        h = self.history
+        keep = h.t < bars.t[0]
+        return gd.Bars(*(np.r_[getattr(h, f)[keep], getattr(bars, f)] for f in gd.FIELDS))
 
     def alert(self, events: list[dict]) -> None:
         if not self.bot:

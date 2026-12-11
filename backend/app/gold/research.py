@@ -80,11 +80,20 @@ def halves_positive(trades: list[gr.Trade]) -> bool:
     return sum(t.net for t in ts[:h]) > 0 and sum(t.net for t in ts[h:]) > 0
 
 
-def verdict(st: dict, stressed: float, stable: bool = True) -> str:
+def drift_avg(trades: list[gr.Trade], drift_s: float) -> float:
+    """What the trades would have made per trade from the test period's overall trend alone: side x (USD per second of
+    buy-and-hold) x seconds held. Gold rose strongly in the test years, so a rule that is mostly long looks good
+    without any timing skill; a CANDIDATE must beat this too."""
+    return float(np.mean([t.side * drift_s * (t.exit_t - t.entry_t) for t in trades])) if trades else 0.0
+
+
+def verdict(st: dict, stressed: float, stable: bool = True, drift: float = 0.0) -> str:
     if st.get("n", 0) < GATE["min_n"]:
         return "too few trades to judge"
     ok = (st["net_avg"] > 0 and st["t_stat"] >= GATE["min_t"] and st["months_positive"] >= GATE["min_months_pos"]
           and stressed > 0 and stable)
+    if ok and st["net_avg"] <= drift:
+        return "profitable, but no better than holding gold for the same time (the bull market, not the rule)"
     if ok:
         return "CANDIDATE: profitable out of sample; must now repeat in the live shadow book"
     if st["mid_t"] >= 2 and st["net_avg"] <= 0:
@@ -186,8 +195,11 @@ def ml_trades(b: gd.Bars, X: np.ndarray, cols: list[int], test_months: list[int]
 # ----------------------------------------------------------------------------------------------- the study
 def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dict | None = None,
           fx: gd.Bars | None = None, macro: dict | None = None, with_ml: bool = True) -> dict:
-    venues = venues or {k: gr.VENUES[k] for k in ("gate", "cfd")}
+    venues = venues or {k: gr.VENUES[k] for k in ("gate", "cfd", "etf")}
     t_first = test_months[0]
+    j0 = int(np.searchsorted(b.t, t_first))
+    hold_gain = float(b.mid[-1] - b.mid[j0]) if j0 < len(b) else 0.0
+    drift_s = hold_gain / max(1, int(b.t[-1]) - int(b.t[min(j0, len(b) - 1)])) if len(b) else 0.0
     train_s = TRAIN_MONTHS * 30 * 86400
     rows = []
     for name, (_, rule) in gr.RULES.items():
@@ -201,8 +213,9 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
             for kind, trades in (("pre-registered", pre), ("walk-forward", wf)):
                 st = gr.stats(trades)
                 stressed = cost_stress(trades)
-                rows.append({"rule": name, "venue": vname, "kind": kind, **st, "net_cost_x1.5": round(stressed, 3),
-                             "verdict": verdict(st, stressed, halves_positive(trades)),
+                dr = drift_avg(trades, drift_s)
+                rows.append({"rule": name, "venue": vname, "kind": kind, **st, "net_cost_x1.5": round(stressed, 3), "drift_avg": round(dr, 3),
+                             "verdict": verdict(st, stressed, halves_positive(trades), dr),
                              "params": rule.default if kind == "pre-registered" else (picks[-1]["params"] if picks else None),
                              "picks": picks if kind == "walk-forward" else None})
     ml = []
@@ -219,8 +232,9 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
             for vname in venues:
                 st = gr.stats(r[vname])
                 stressed = cost_stress(r[vname])
+                dr = drift_avg(r[vname], drift_s)
                 ml.append({"rule": f"ml {label}", "venue": vname, "kind": "walk-forward", **st, "net_cost_x1.5": round(stressed, 3),
-                           "verdict": verdict(st, stressed, halves_positive(r[vname])), "logloss": r["logloss"], "logloss_base": r["logloss_base"]})
+                           "drift_avg": round(dr, 3), "verdict": verdict(st, stressed, halves_positive(r[vname]), dr), "logloss": r["logloss"], "logloss_base": r["logloss_base"]})
     from app.gold import agents as ag
     pre = [{"rule": n, "params": rule.default} for n, (_, rule) in gr.RULES.items()]
     test = b.slice(int(np.searchsorted(b.t, t_first - 2 * 86400)), len(b))  # the rules look back at most ~1 day
@@ -228,7 +242,8 @@ def study(b: gd.Bars, events: np.ndarray, test_months: list[int], *, venues: dic
     cands = [x for x in rows + ml if x["verdict"].startswith("CANDIDATE")]
     summary = (f"{len(cands)} candidate(s): " + ", ".join(f"{c['rule']} on {c['venue']} ({c['kind']})" for c in cands)
                if cands else "nothing survives costs out of sample")
-    return {"rules": rows, "ml": ml, "agents": replay, "verdict": summary}
+    return {"rules": rows, "ml": ml, "agents": replay, "verdict": summary,
+            "buy_hold": {"usd_per_oz": round(hold_gain, 2), "pct": round(hold_gain / float(b.mid[j0]) * 100, 1) if j0 < len(b) else None}}
 
 
 def spreads(b: gd.Bars) -> dict:
@@ -304,15 +319,17 @@ def report_text(r: dict) -> str:
         return r.get("note", str(r))
     lines = [f"Gold intraday study, test months {r['from']} -> {r['to']} ({r['bars']:,} minute bars, {r['events']} macro releases)",
              f"spread: {r['spreads']}",
-             "All numbers out of sample, USD per 1 oz per trade. mid = on a chart, no costs; net = after spread, slippage, fees.",
+             "All numbers out of sample, USD per 1 oz per trade. mid = on a chart, no costs; net = after spread, slippage, fees,",
+             "financing; hold = what the same time in the market made from the test period's trend alone (buy-and-hold"
+             + (f": {r['buy_hold']['usd_per_oz']:+.0f} USD/oz, {r['buy_hold']['pct']:+.0f}% over the test months)." if r.get("buy_hold") else ")."),
              "",
-             f"{'rule':<34}{'venue':<6}{'kind':<16}{'n':>5}{'win%':>6}{'mid':>8}{'cost':>7}{'net':>8}{'t':>6}{'mo+':>5}  verdict"]
+             f"{'rule':<34}{'venue':<6}{'kind':<16}{'n':>5}{'win%':>6}{'mid':>8}{'cost':>7}{'net':>8}{'hold':>7}{'t':>6}{'mo+':>5}  verdict"]
     for row in r["rules"] + r.get("ml", []):
         if not row.get("n"):
             lines.append(f"{row['rule']:<34}{row['venue']:<6}{row['kind']:<16}{0:>5}  no trades")
             continue
         lines.append(f"{row['rule']:<34}{row['venue']:<6}{row['kind']:<16}{row['n']:>5}{row['win_rate'] * 100:>6.0f}"
-                     f"{row['mid_avg']:>8.2f}{row['cost_avg']:>7.2f}{row['net_avg']:>8.2f}{row['t_stat']:>6.1f}"
+                     f"{row['mid_avg']:>8.2f}{row['cost_avg']:>7.2f}{row['net_avg']:>8.2f}{row.get('drift_avg', 0.0):>7.2f}{row['t_stat']:>6.1f}"
                      f"{row['months_positive'] * 100:>5.0f}  {row['verdict']}")
     for row in r.get("ml", []):
         if row["venue"] == "gate" and row.get("logloss"):

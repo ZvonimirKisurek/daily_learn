@@ -22,12 +22,21 @@ before looking at results) and a small grid the walk-forward study may choose fr
     intraday_mom    the day's return so far (since 18:00 ET) predicts the move into the COMEX close
                     (Gao, Han, Li & Zhou 2018, "Market intraday momentum", for equities; tested here for gold)
     session         simply holding gold through one session (the "gold rises in Asia, falls in New York" pattern)
+
+Added 2026-12-11 from what traders publish and what research documents (sources in the rule docstrings):
+
+    range_breakout  the Asian-range breakout as retail EAs trade it: range 01:00-07:00 London, one OCO break per day,
+                    stop at the other side (capped 0.6%), target 2.5R, flat by 20:00 London, skip too narrow/wide ranges
+    donchian        a 15-minute Donchian channel breakout (trend following inside the day)
+    trend           daily time-series momentum (Moskowitz, Ooi & Pedersen 2012; Hurst, Ooi & Pedersen, "A century of
+                    evidence on trend-following"): long when gold is up over the last N trading days, short (or flat,
+                    long_only) when down, held for days. The only family here whose moves are large next to costs.
 """
 from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -50,13 +59,19 @@ class Venue:
     funding_8h: float = 0.0  # mean |funding| per 8 hours (perpetuals), charged when 00/08/16 UTC is crossed
     min_oz: float = 1.0
     about: str = ""
+    swap_day: float = 0.0    # overnight financing per 17:00 ET rollover, on notional (CFD swap, ETF expense ratio)
+    long_only: bool = False  # short signals cannot be traded here (an ETF / ETC)
 
 
 VENUES = {
     "gate": Venue("gate", 0.0005, 0.0, 0.10, 0.60, 0.0001, 0.01,
                   "Gate XAU_USDT perpetual, taker 0.05% per side (VIP 0, TradFi schedule from 2026-09-01), 24/7"),
     "cfd": Venue("cfd", 0.0, 0.035, 0.10, 0.60, 0.0, 1.0,
-                 "Raw-spread CFD (IC Markets / Pepperstone type): about $3.50 per 100 oz per side, 0.01 lot = 1 oz"),
+                 "Raw-spread CFD (IC Markets / Pepperstone type): about $3.50 per 100 oz per side, 0.01 lot = 1 oz, "
+                 "overnight swap ~7% a year", swap_day=0.0002),
+    "etf": Venue("etf", 0.0003, 0.0, 0.05, 0.30, 0.0, 1.0,
+                 "Gold ETF / ETC (IAU, GLD, Xetra-Gold type): long only, ~0.03% per side, ~0.25% a year fee",
+                 swap_day=0.00001, long_only=True),
     "mgc": Venue("mgc", 0.0, 0.12, 0.10, 0.60, 0.0, 10.0,
                  "COMEX Micro Gold futures (10 oz) at a low-cost futures broker, about $1.20 per contract per side"),
 }
@@ -113,6 +128,8 @@ class Signal:
     hold: int              # maximum minutes in the trade
     target: float | None = None
     news: bool = False     # entry falls in the thin minutes after a release (more slippage)
+    until: int | None = None   # close at this time instead of after `hold` bars (multi-day rules)
+    overnight: bool = False    # held through the daily break and weekends (not closed at a gap in the data)
 
 
 @dataclass(frozen=True)
@@ -221,6 +238,88 @@ def session(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
     return out
 
 
+def range_breakout(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
+    """The Asian-range breakout published for gold EAs (mql5.com blog 777540, "London Breakout on Gold: 3.7 years of
+    backtests"; and blog 782288, which found the Asian-range and London 30-minute breakouts held up out of sample
+    2025-26 while bounce/RSI systems failed). Their exact rules, translated from broker time to London time. Not
+    modelled: moving the stop to break-even at 1.5R (it can only lower the result here, so this is pessimistic)."""
+    minute, day = local_clock(b.t, LDN)
+    mid = b.mid
+    out = []
+    for idx in _days(day):
+        pre = idx[(minute[idx] >= p["from"]) & (minute[idx] < p["to"])]
+        if len(pre) < (p["to"] - p["from"]) * 0.6:
+            continue
+        hi, lo = mid[pre].max(), mid[pre].min()
+        width, px = hi - lo, mid[pre[-1]]
+        if width <= 0 or not p["min_w"] <= width / px * 100 <= p["max_w"]:
+            continue
+        for i in idx[(minute[idx] >= p["to"]) & (minute[idx] < p["last_entry"])]:
+            if mid[i] > hi or mid[i] < lo:
+                stop = min(width, 0.006 * px)
+                out.append(Signal(int(i), 1 if mid[i] > hi else -1, stop, max(1, int(p["close"] - minute[i])), target=p["r"] * stop))
+                break
+    return out
+
+
+def donchian(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
+    """15-minute Donchian breakout: a 15-minute close above the highest (below the lowest) of the previous n closes,
+    the first bar of a fresh break only. Stop = the channel width; out after `hold` minutes. The best family out of
+    sample in the 1,321-variant gold test (mql5.com blog 782288: +72R chosen on 2022-24, +38R on 2025-26)."""
+    ends = np.flatnonzero((b.t + 60) % 900 == 0)  # the minute that closes each 15-minute bar (:14, :29, :44, :59)
+    n = p["n"]
+    if len(ends) <= n:
+        return []
+    c = b.mid[ends]
+    tt = b.t[ends]
+    rng = ranges(b)
+    out, state = [], 0
+    for k in range(n, len(c)):
+        if tt[k] - tt[k - n] > (n + 4) * 900:  # the channel would span a gap (daily break, weekend): start afresh
+            state = 0
+            continue
+        hi, lo = c[k - n:k].max(), c[k - n:k].min()
+        now = 1 if c[k] > hi else -1 if c[k] < lo else 0
+        if now and now != state:
+            out.append(Signal(int(ends[k]), now, float(max(hi - lo, 15 * rng[ends[k]], 1e-6)), p["hold"]))
+        state = now
+    return out
+
+
+def trading_days_later(ts: int, days: int) -> int:
+    """The same New York clock time `days` weekdays later (holidays are not skipped)."""
+    d = datetime.fromtimestamp(ts, tz=NY)
+    n = 0
+    while n < days:
+        d = (d + timedelta(days=1)).replace(tzinfo=None)
+        d = d.replace(tzinfo=NY)
+        n += d.weekday() < 5
+    return int(d.timestamp())
+
+
+def trend(b: Bars, events: np.ndarray, p: dict) -> list[Signal]:
+    """Daily time-series momentum. Decided once a day at `at` (15:55 ET: COMEX and US ETFs still trade), long when
+    the price is above its level `lookback` trading days ago, short when below (nothing, when long_only), held for
+    `days` trading days. Stop: `stop_sd` daily standard deviations x sqrt(days), wide on purpose (a trend rule's
+    losers are cut by the next signal, not by noise)."""
+    minute, _ = local_clock(b.t, NY)
+    dec = np.flatnonzero(minute == p["at"])
+    L = p["lookback"]
+    if len(dec) <= max(L, 21):
+        return []
+    c = b.mid[dec]
+    out = []
+    for k in range(max(L, 21), len(dec)):
+        side = int(np.sign(c[k] - c[k - L]))
+        if side == 0 or (p["long_only"] and side < 0):
+            continue
+        sd = float(np.std(np.diff(c[k - 20:k + 1]), ddof=1))
+        i = int(dec[k])
+        until = trading_days_later(int(b.t[i]), p["days"])
+        out.append(Signal(i, side, max(p["stop_sd"] * sd * np.sqrt(p["days"]), 1e-6), p["days"] * 1440, until=until, overnight=True))
+    return out
+
+
 RULES = {
     "news_momentum": (news_momentum, Rule("news_momentum", {"wait": 5, "k": 1.0, "hold": 60, "stop_k": 1.0},
                                           {"wait": [2, 5, 15], "k": [1.0, 2.0], "hold": [30, 120]})),
@@ -232,7 +331,14 @@ RULES = {
                                         {"at": [9 * 60 + 30, 10 * 60, 12 * 60], "enter": [12 * 60, 13 * 60], "hold": [30, 60]})),
     "session": (session, Rule("session", {"session": "asia", "side": 1},
                               {"session": list(SESSIONS), "side": [1, -1]})),
+    "range_breakout": (range_breakout, Rule("range_breakout", {"from": 60, "to": 7 * 60, "last_entry": 15 * 60, "close": 20 * 60,
+                                                               "min_w": 0.30, "max_w": 1.60, "r": 2.5},
+                                            {"to": [7 * 60, 8 * 60], "min_w": [0.0, 0.30], "r": [1.5, 2.5]})),
+    "donchian": (donchian, Rule("donchian", {"n": 20, "hold": 240}, {"n": [20, 55], "hold": [120, 240, 480]})),
+    "trend": (trend, Rule("trend", {"at": 15 * 60 + 55, "lookback": 20, "days": 5, "stop_sd": 3.0, "long_only": False},
+                          {"lookback": [10, 20, 60], "days": [1, 5, 10], "long_only": [False, True]})),
 }
+DAILY_RULES = {"trend"}  # rules that read weeks of history: the live book feeds them daily bars (app/gold/live.py)
 
 
 def signals(name: str, b: Bars, events: np.ndarray, params: dict) -> list[Signal]:
@@ -259,6 +365,14 @@ def _funding_crossings(t0: int, t1: int) -> int:
     return int(t1 // 28800 - t0 // 28800)
 
 
+def rollovers(t0: int, t1: int) -> int:
+    """How many 17:00 ET rollovers (when a CFD charges swap) lie between t0 and t1; a weekend counts as 3 nights."""
+    def gday(ts: int) -> int:
+        d = datetime.fromtimestamp(ts, tz=NY)
+        return (d.date() - datetime(1970, 1, 1).date()).days + (d.hour >= 17)
+    return max(0, gday(t1) - gday(t0))
+
+
 def simulate(b: Bars, sigs: list[Signal], venue: Venue, delay: int = 0) -> list[Trade]:
     """Fill the signals one at a time (one position per rule; a signal during an open trade is skipped)."""
     n = len(b)
@@ -271,10 +385,14 @@ def simulate(b: Bars, sigs: list[Signal], venue: Venue, delay: int = 0) -> list[
         e = s.i + 1 + delay
         if e >= n or e <= busy_until or b.t[e] - b.t[s.i] > GAP_S:
             continue
+        if venue.long_only and s.side < 0:
+            continue
         slip = venue.news_slip if s.news else venue.slip
-        last = min(n - 1, e + s.hold - 1)
+        last = min(n - 1, e + s.hold - 1) if s.until is None else min(n - 1, int(np.searchsorted(b.t, s.until)) - 1)
+        if last < e:
+            continue
         g = gaps[np.searchsorted(gaps, e):]
-        if len(g) and g[0] < last:
+        if not s.overnight and len(g) and g[0] < last:
             last = int(g[0])
         w = slice(e, last + 1)
         if s.side > 0:
@@ -308,7 +426,8 @@ def simulate(b: Bars, sigs: list[Signal], venue: Venue, delay: int = 0) -> list[
         # the same trade at mid prices with no slippage: add back the half spreads and the slippage paid
         mid_pnl = gross + (b.ao[e] - b.bo[e]) / 2 + (b.ac[k] - b.bc[k]) / 2 + slip + (venue.slip if reason != "target" else 0.0)
         exit_t = int(b.t[k]) + 60
-        costs = venue.fee_rate * (entry + px) + 2 * venue.commission_oz + venue.funding_8h * entry * _funding_crossings(int(b.t[e]), exit_t)
+        costs = (venue.fee_rate * (entry + px) + 2 * venue.commission_oz + venue.funding_8h * entry * _funding_crossings(int(b.t[e]), exit_t)
+                 + venue.swap_day * entry * rollovers(int(b.t[e]), exit_t))
         out.append(Trade(int(b.t[s.i]), int(b.t[e]), exit_t, s.side, float(entry), float(px), reason,
                          float(gross), float(mid_pnl), float(costs), float(gross - costs)))
         busy_until = k

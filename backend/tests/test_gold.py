@@ -296,23 +296,23 @@ def test_three_agents_fill_the_same_signal_at_their_own_delay_slippage_and_fee(g
 
     t0 = 1_800_000_000  # Friday 03:00 ET: spot gold is open
     a = {"rule": "session", "params": {"session": "ny", "side": 1}, "why": "pre-registered"}
-    assert live.add_pending(a, gr.Signal(0, 1, stop=5.0, hold=60), t0, 1.0) == 3
+    assert live.add_pending(a, gr.Signal(0, 1, stop=5.0, hold=60), t0, 1.0) == 4
     assert live.add_pending(a, gr.Signal(0, 1, stop=5.0, hold=60), t0, 1.0) == 0  # once per minute and agent
     opened = {e["agent"]: e["price"] for e in live.step_trades(_q(t0 + 1, 3000))}
     assert opened == {"optimistic": 3000.3}                                       # a bot: at once, at the ask
     opened = {e["agent"]: e["price"] for e in live.step_trades(_q(t0 + 16, 3000))}
-    assert opened == {"realistic": pytest.approx(3000.4)}                         # 15 s late, $0.10 worse
+    assert opened == {"realistic": pytest.approx(3000.4), "lowcost": pytest.approx(3000.65)}  # 15 s late; + half a broker spread
     assert live.step_trades(_q(t0 + 30, 2999)) == []
     opened = {e["agent"]: e["price"] for e in live.step_trades(_q(t0 + 61, 3001))}
     assert opened == {"pessimistic": pytest.approx(3001.6)}                       # 60 s late, $0.30 worse, price moved
     closed = {e["agent"]: e for e in live.step_trades(_q(t0 + 90, 2994))}
-    assert {e["event"] for e in closed.values()} == {"stop"} and len(closed) == 3
+    assert {e["event"] for e in closed.values()} == {"stop"} and len(closed) == 4
     with psycopg.connect(gold_db) as conn:
         rows = {r[0]: r[1:] for r in conn.execute("select agent, entry, exit, fees, pnl from gold_trades")}
     for name, (entry, exit_, fees, pnl) in rows.items():
         agent = ag.BY_NAME[name]
         assert exit_ == pytest.approx(2994 - agent.slip)
-        assert fees == pytest.approx(agent.fee_rate * (entry + exit_))
+        assert fees == pytest.approx(agent.fee_rate * (entry + exit_) + 2 * agent.commission_oz)
         assert pnl == pytest.approx(exit_ - entry - fees)
     assert rows["optimistic"][3] > rows["realistic"][3] > rows["pessimistic"][3]
     r = live.report(36500)
@@ -334,7 +334,7 @@ def test_trades_close_on_time_and_at_the_daily_break_and_miss_while_closed(gold_
     live.add_pending({**a, "rule": "news_fade"}, gr.Signal(0, 1, stop=50.0, hold=600), brk - 120, 1.0)
     live.step_trades(_q(brk - 50, 3000))
     ev = live.step_trades(_q(brk + 5, 3001))
-    assert {e["event"] for e in ev} == {"market close"} and len(ev) == 3
+    assert {e["event"] for e in ev} == {"market close"} and len(ev) == 4
     live.add_pending({**a, "rule": "session"}, gr.Signal(0, 1, stop=50.0, hold=600), brk + 60, 1.0)
     live.step_trades(_q(brk + 90, 3001))
     with psycopg.connect(gold_db) as conn:
