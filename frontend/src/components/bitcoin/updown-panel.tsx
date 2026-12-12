@@ -26,11 +26,11 @@ export function UpDownPanel({ s }: { s: UpDownStatus }) {
         </p>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {[5, 15].map((min) => <WindowCard key={min} minutes={min} w={s.windows.find((w) => w.minutes === min)} />)}
       </div>
 
-      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
         <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-3">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-emerald-300/80">The model</span>

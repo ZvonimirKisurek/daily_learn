@@ -37,7 +37,7 @@ export function ReadingView({ detail }: { detail: TaskDetail }) {
   return (
     <div>
       <ReadingProgress />
-      <Link href={withTrack("/", detail.track)} className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="size-4" /> Today&apos;s lesson</Link>
+      <Link href={withTrack("/", detail.track)} className="tap mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="size-4" /> Today&apos;s lesson</Link>
 
       <Reveal>
         <header className="mb-10 max-w-3xl">
@@ -57,7 +57,7 @@ export function ReadingView({ detail }: { detail: TaskDetail }) {
         </header>
       </Reveal>
 
-      <div className="grid gap-12 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-12 lg:grid-cols-[220px_minmax(0,1fr)]">
         <nav aria-label="Chapter contents" className="hidden lg:block">
           <div className="sticky top-24">
             <div className="eyebrow mb-3">Contents</div>

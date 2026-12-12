@@ -69,11 +69,11 @@ export function LevelCard({ progress: p }: { progress: Progress }) {
           ) : (
             <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><Lock className="size-3.5" /> Finish {need} more lesson{need === 1 ? "" : "s"} to unlock the level exam. Each lesson = quiz passed + exercise passed + essay read.</p>
           )}
-          <Link href={withTrack("/path", p.track)} className="ml-auto inline-flex items-center gap-1 text-sm text-info underline-offset-4 hover:underline"><Map className="size-3.5" /> Whole path</Link>
+          <Link href={withTrack("/path", p.track)} className="tap ml-auto inline-flex items-center gap-1 text-sm text-info underline-offset-4 hover:underline"><Map className="size-3.5" /> Whole path</Link>
         </div>
         {!p.placement.taken && p.placement.available_today && (
           <p className="mt-3 text-xs text-muted-foreground">
-            {p.track === "management" ? "Already managing people?" : "Already know some AI?"} <Link href={withTrack("/exam/placement", p.track)} className="text-info underline-offset-4 hover:underline">Take the placement exam</Link> to skip the levels you know.
+            {p.track === "management" ? "Already managing people?" : "Already know some AI?"} <Link href={withTrack("/exam/placement", p.track)} className="tap text-info underline-offset-4 hover:underline">Take the placement exam</Link> to skip the levels you know.
           </p>
         )}
       </div>

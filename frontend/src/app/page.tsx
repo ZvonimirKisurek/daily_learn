@@ -36,7 +36,7 @@ async function CommandCenter() {
   if (!data) return <ApiProblem error={err} />;
   const [ai, mgmt, pAi, pMgmt] = data;
   return (
-    <div className="grid gap-8 lg:grid-cols-[1fr_380px]">
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
       <div className="space-y-12">
         <div className="space-y-6">
           <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{longDate(ai.today)}</p>

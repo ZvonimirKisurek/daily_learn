@@ -32,7 +32,7 @@ async function Content({ params }: { params: Promise<{ taskId: string }> }) {
   if (!spec) notFound();
   return (
     <div>
-      <Link href={withTrack(detail.archived ? `/day/${detail.day}` : "/", detail.track)} className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="size-4" /> {detail.archived ? "Back to that day" : "Today\u2019s mission"}</Link>
+      <Link href={withTrack(detail.archived ? `/day/${detail.day}` : "/", detail.track)} className="tap mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="size-4" /> {detail.archived ? "Back to that day" : "Today\u2019s mission"}</Link>
       <Reveal>
         <header className="mb-8 max-w-3xl">
           <div className="eyebrow mb-3 flex items-center gap-2 !text-primary"><FlaskConical className="size-3.5" /> Hands-on lab · {skillLabel(spec.skill_slug)}</div>
@@ -46,7 +46,7 @@ async function Content({ params }: { params: Promise<{ taskId: string }> }) {
           Locked: {detail.locked} You can read the exercise now; submitting unlocks after the quiz.
         </p>
       )}
-      <div className="grid gap-8 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         <div className="space-y-5">
           {detail.acceptance_tests && <AcceptancePanel suite={detail.acceptance_tests} />}
           <SpecPanel spec={spec} />

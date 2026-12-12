@@ -153,7 +153,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
     <div className="space-y-5">
       <div className="flex items-center justify-between text-sm text-muted-foreground">
         <span>{queue.length} left{done ? ` · ${done} done` : ""}</span>
-        <button onClick={suspend} disabled={pending} className="inline-flex items-center gap-1.5 text-xs hover:text-foreground"><EyeOff className="size-3.5" /> Suspend this card</button>
+        <button onClick={suspend} disabled={pending} className="tap inline-flex items-center gap-1.5 text-xs hover:text-foreground"><EyeOff className="size-3.5" /> Suspend this card</button>
       </div>
       <AnimatePresence mode="wait">
         <motion.section key={card.id + card.lapses} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="glass rounded-2xl p-6">

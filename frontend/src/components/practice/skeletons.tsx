@@ -8,7 +8,7 @@ export const ReadingSkeleton = () => (
 );
 
 export const PracticeSkeleton = () => (
-  <div aria-busy="true" aria-label="Loading workspace" className="grid gap-8 lg:grid-cols-2">
+  <div aria-busy="true" aria-label="Loading workspace" className="grid grid-cols-1 gap-8 lg:grid-cols-2">
     <div className="space-y-5"><Skeleton className="h-10 w-2/3" />{[0, 1, 2].map((i) => <Skeleton key={i} className="h-48 rounded-2xl" />)}</div>
     <Skeleton className="h-[34rem] rounded-2xl" />
   </div>
