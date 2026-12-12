@@ -310,32 +310,53 @@ class RecallCheck(_Strict):
     feedback: Text = Field(max_length=800, description="1-3 sentences: what was right, what to fix in your understanding")
 
 
+QUIZ_KINDS = ("mcq", "multi", "match", "write", "true_false")  # one item of each per card; also the display order
+QUIZ_VERSION = 2  # bump to regenerate cached quizzes when the item shape changes
+
+
 class RecallQuizItem(_Strict):
-    kind: Literal["mcq", "true_false"]
-    question: Text = Field(max_length=300, description="Answerable in about 10 seconds; must not give the answer away")
-    options: list[Text] = Field(min_length=2, max_length=4, description='mcq: exactly 4 distinct options; true_false: exactly ["True", "False"]')
-    answer: int = Field(ge=0, le=3, description="Index of the correct option")
-    explanation: Text = Field(max_length=400, description="1-2 sentences: why the right option is right and the tempting wrong one is wrong")
+    kind: Literal["mcq", "true_false", "multi", "match", "write"]
+    question: Text = Field(max_length=300, description="Short; must not give the answer away. write: a fill-in-the-blank (use ___) or a short-answer question")
+    options: list[Text] = Field(max_length=5, description='mcq: 4 options; true_false: ["True", "False"]; multi: 4-5 options; match: 3-4 LEFT items (terms); write: []')
+    answers: list[int] = Field(max_length=4, description="mcq/true_false: [index of the right option]; multi: indices of ALL right options (2 or more, not all); match/write: []")
+    right: list[Text] = Field(max_length=4, description="match only: the RIGHT item for each left item, in the same order (right[i] pairs with options[i]); else []")
+    accepted: list[Text] = Field(max_length=4, description="write only: 1-4 accepted answers of 1-3 words each (synonyms, abbreviations); else []")
+    explanation: Text = Field(max_length=400, description="1-2 sentences that teach: why the right answer is right and the tempting wrong one is wrong")
 
     @model_validator(mode="after")
     def _shape(self) -> RecallQuizItem:
-        if self.kind == "true_false" and [o.strip().lower() for o in self.options] != ["true", "false"]:
-            raise ValueError('a true_false item has options exactly ["True", "False"]')
-        if self.kind == "mcq" and (len(self.options) != 4 or len({o.strip().lower() for o in self.options}) != 4):
-            raise ValueError("an mcq item has exactly 4 different options")
-        if self.answer >= len(self.options):
-            raise ValueError("answer must index one of the options")
+        k, n = self.kind, len(self.options)
+        distinct = len({o.strip().lower() for o in self.options}) == n
+        def need(ok: bool, msg: str):
+            if not ok:
+                raise ValueError(f"{k}: {msg}")
+        need(all(0 <= i < max(n, 1) for i in self.answers) and len(set(self.answers)) == len(self.answers), "answers must be distinct indices of options")
+        if k == "mcq":
+            need(n == 4 and distinct and len(self.answers) == 1, "4 different options and exactly one answer")
+        elif k == "true_false":
+            need([o.strip().lower() for o in self.options] == ["true", "false"] and len(self.answers) == 1, 'options ["True", "False"] and one answer')
+        elif k == "multi":
+            need(n in (4, 5) and distinct and 2 <= len(self.answers) < n, "4-5 different options, 2 or more right but not all")
+        elif k == "match":
+            need(n in (3, 4) and distinct and len(self.right) == n and len({r.strip().lower() for r in self.right}) == n and not self.answers,
+                 "3-4 different left items, one different right item for each, answers []")
+        elif k == "write":
+            need(n == 0 and not self.answers and 1 <= len(self.accepted) <= 4 and all(0 < len(a.split()) <= 3 for a in self.accepted),
+                 "options [], answers [], 1-4 accepted answers of 1-3 words")
+        if k != "match":
+            need(not self.right, "right is only for match")
+        if k != "write":
+            need(not self.accepted, "accepted is only for write")
         return self
 
 
 class RecallQuiz(_Strict):
-    items: list[RecallQuizItem] = Field(min_length=3, max_length=3, description="Two mcq and one true_false, each testing a different angle of the same idea")
+    items: list[RecallQuizItem] = Field(min_length=5, max_length=5, description="Exactly one item of each kind: mcq, true_false, multi, match, write")
 
     @model_validator(mode="after")
     def _mix(self) -> RecallQuiz:
-        kinds = [i.kind for i in self.items]
-        if kinds.count("mcq") != 2 or kinds.count("true_false") != 1:
-            raise ValueError("write exactly two mcq items and one true_false item")
+        if sorted(i.kind for i in self.items) != sorted(QUIZ_KINDS):
+            raise ValueError("write exactly one item of each kind: mcq, true_false, multi, match, write")
         return self
 
 

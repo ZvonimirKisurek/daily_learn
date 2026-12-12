@@ -7,7 +7,7 @@ import {
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuiz, ReviewQuizResult,
+  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -239,10 +239,11 @@ export async function reviewQuizAction(cardId: string): Promise<ActionResult<Rev
 }
 
 /** Marked and scheduled by the server (right = good, wrong = again). */
-export async function answerReviewQuizAction(cardId: string, variant: number, choice: number): Promise<ActionResult<ReviewQuizResult>> {
-  if (!UUID.test(cardId) || !Number.isInteger(variant) || !Number.isInteger(choice)) return { ok: false, error: "Invalid answer" };
+export async function answerReviewQuizAction(cardId: string, variant: number, answer: ReviewQuizAnswer): Promise<ActionResult<ReviewQuizResult>> {
+  const choices = Array.isArray(answer?.choices) ? answer.choices : [];
+  if (!UUID.test(cardId) || !Number.isInteger(variant) || choices.length > 5 || !choices.every(Number.isInteger)) return { ok: false, error: "Invalid answer" };
   try {
-    return { ok: true, data: await answerReviewQuiz(cardId, variant, choice) };
+    return { ok: true, data: await answerReviewQuiz(cardId, variant, { choices, text: String(answer.text ?? "").slice(0, 300) }) };
   } catch (e) {
     return { ok: false, error: message(e) };
   }

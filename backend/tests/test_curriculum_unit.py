@@ -190,3 +190,36 @@ def test_management_ladder_bank_and_prompts():
     assert "No code" in systems["chapter"] and prompts.lesson_systems("ai")["plan"] is prompts.DAILY_PLAN_SYSTEM
     with pytest.raises(ValueError, match="unknown track"):
         levels.ladder("cooking")
+
+
+# ------------------------------------------------------------------------------ review quiz (pure)
+def test_review_quiz_item_shapes_and_marking():
+    from uuid import uuid4
+
+    import pytest as _pt
+    from pydantic import ValidationError
+
+    from app.curriculum.schemas import RecallQuizItem
+    from app.mastery import quiz as q
+
+    e = {"options": [], "answers": [], "right": [], "accepted": [], "explanation": "x"}
+    with _pt.raises(ValidationError):
+        RecallQuizItem(**{**e, "kind": "multi", "question": "q", "options": ["a", "b", "c", "d"], "answers": [0, 1, 2, 3]})  # all right
+    with _pt.raises(ValidationError):
+        RecallQuizItem(**{**e, "kind": "match", "question": "q", "options": ["a", "b", "c"], "right": ["x", "y"]})  # unpaired
+    with _pt.raises(ValidationError):
+        RecallQuizItem(**{**e, "kind": "write", "question": "q", "accepted": ["a very long accepted answer"]})
+    assert q.text_matches("  The Overfiting. ", ["overfitting"]) and q.text_matches("it is overfitting", ["overfitting"])
+    assert not q.text_matches("underfitting", ["overfitting"]) and not q.text_matches("", ["x"])
+    cid = uuid4()
+    for n in (3, 4):
+        for v in range(5):
+            assert q.match_perm(cid, v, n) != list(range(n))
+    item = {"kind": "match", "question": "q", "options": ["a", "b", "c"], "right": ["x", "y", "z"]}
+    shown = q.public(item, cid, 2)["right"]
+    ok = [shown.index(t) for t in "xyz"]
+    assert q.mark(item, cid, 2, ok, "")[0] is True and q.mark(item, cid, 2, ok[1:] + ok[:1], "")[0] is False
+    with _pt.raises(q.BadAnswer):
+        q.mark(item, cid, 2, [0, 0, 1], "")
+    assert q.mark({"kind": "write", "options": [], "accepted": ["norm"]}, cid, 0, [], "the norm")[0] is True
+    assert q.mark({"kind": "write", "options": [], "accepted": ["norm"]}, cid, 0, [], "angle")[0] is None  # AI decides

@@ -43,6 +43,7 @@ from app.curriculum import prompts
 from app.curriculum.errors import LLMBudgetExceeded, LLMError
 from app.curriculum.schemas import GroundingContext, RecallCheck, RecallQuiz
 from app.mastery import queries as mq
+from app.mastery import quiz as quizmod
 from app.mastery import srs
 
 MIN_ANSWER_CHARS = 3  # same floor as RecallIn
@@ -124,35 +125,49 @@ async def _quiz(pool, cfg, llm, card_id: UUID) -> tuple[dict, dict]:
         except (LLMError, openai.OpenAIError) as exc:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"could not write the quiz ({exc.__class__.__name__}); answer in your own words") from None
         async with pool.connection() as conn:
-            await mq.save_quiz(conn, card_id, out.model_dump())
+            await mq.save_quiz(conn, card_id, quizmod.normalise(out.model_dump()))
             quiz = await mq.cached_quiz(conn, card_id)  # a concurrent request may have saved first: use the stored one
     return row, quiz
 
 
 @router.get("/reviews/{card_id}/quiz", response_model=ReviewQuizOut)
 async def review_quiz(card_id: UUID, pool: Pool, cfg: Cfg, llm: Annotated[object, Depends(get_llm)]):
-    """A quick question (multiple choice or true/false) for this card. The variant rotates with reps + lapses, so a card
-    you missed comes back as a different question. The answer is not sent: choose, then the server marks it."""
-    row, quiz = await _quiz(pool, cfg, llm, card_id)
-    variant = (row["reps"] + row["lapses"]) % len(quiz["items"])
-    item = quiz["items"][variant]
-    return {"variant": variant, "kind": item["kind"], "question": item["question"], "options": item["options"]}
+    """One question for this card: pick one, true/false, select all, match pairs, or write it. The kind rotates with
+    every review, so a card you missed comes back as a different question. The answer is not sent."""
+    _, quiz = await _quiz(pool, cfg, llm, card_id)
+    async with pool.connection() as conn:
+        variant = quizmod.variant_for(card_id, await mq.review_count(conn, card_id), len(quiz["items"]))
+    return quizmod.public(quiz["items"][variant], card_id, variant)
 
 
 @router.post("/reviews/{card_id}/quiz", response_model=ReviewQuizAnswerOut)
 async def review_quiz_answer(card_id: UUID, body: ReviewQuizAnswerIn, pool: Pool, cfg: Cfg, llm: Annotated[object, Depends(get_llm)]):
-    """Mark the choice and schedule the card: right = good (3), wrong = again (1, back later this session)."""
-    _, quiz = await _quiz(pool, cfg, llm, card_id)
-    if body.variant >= len(quiz["items"]) or body.choice >= len(quiz["items"][body.variant]["options"]):
-        raise HTTPException(422, "no such question or option")
+    """Mark the answer and schedule the card: fully right = good (3); anything wrong = again (1, back this round).
+    A written answer that is not an accepted spelling is judged by the AI against the source (synonyms count)."""
+    row, quiz = await _quiz(pool, cfg, llm, card_id)
+    if body.variant >= len(quiz["items"]):
+        raise HTTPException(422, "no such question")
     item = quiz["items"][body.variant]
-    correct = body.choice == item["answer"]
+    try:
+        correct, answers, logged = quizmod.mark(item, card_id, body.variant, body.choices, body.text)
+    except quizmod.BadAnswer as exc:
+        raise HTTPException(422, str(exc)) from None
+    feedback = None
+    if correct is None:  # a written answer that is not an accepted spelling: let the AI judge meaning
+        reference = f"{row['context']}\n\nAccepted answers: {', '.join(item['accepted'])}"
+        try:
+            check: RecallCheck = await run_in_threadpool(
+                llm.generate, system=prompts.RECALL_SYSTEM, user=prompts.build_recall_prompt(item["question"], reference, body.text),
+                output_model=RecallCheck, grounding=GroundingContext(frozenset(), frozenset()), temperature=cfg.temp_recall)
+            correct, feedback = check.verdict == "correct", check.feedback
+        except (LLMBudgetExceeded, LLMError, openai.OpenAIError):
+            correct = False  # no judge available: only accepted spellings count
     grade = 3 if correct else 1
     async with pool.connection() as conn:
-        out = await mq.grade_card(conn, card_id, grade, f"[quiz] {item['options'][body.choice]}",
-                                  {"quiz": item, "choice": body.choice, "correct": correct}, _today(cfg))
-    return {"correct": correct, "answer": item["answer"], "explanation": item["explanation"], "grade": grade,
-            "next_due": out["next_due"], "remaining_due": out["remaining_due"]}
+        out = await mq.grade_card(conn, card_id, grade, f"[quiz {item['kind']}] {logged}",
+                                  {"quiz": item, "choices": body.choices, "text": body.text, "correct": correct}, _today(cfg))
+    return {"correct": correct, "answers": answers, "accepted": item["accepted"], "explanation": item["explanation"],
+            "feedback": feedback, "grade": grade, "next_due": out["next_due"], "remaining_due": out["remaining_due"]}
 
 
 @router.post("/reviews/{card_id}/grade", response_model=GradeOut)

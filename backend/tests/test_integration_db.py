@@ -59,10 +59,14 @@ class FakeLLM:
             d = {"verdict": "partial" if "PARTIAL" in user else "correct", "missing_points": [], "model_answer": "Because it normalises length.",
                  "feedback": "Good recall."}
         elif name == "RecallQuiz":
-            mcq = {"kind": "mcq", "options": ["norms", "counts", "ids", "dates"], "answer": 0, "explanation": "Cosine divides by the norms."}
-            d = {"items": [{**mcq, "question": "Why cosine?"}, {**mcq, "question": "What does it divide by?", "answer": 1},
-                           {"kind": "true_false", "question": "Cosine ignores length.", "options": ["True", "False"], "answer": 0,
-                            "explanation": "It normalises length away."}]}
+            e = {"options": [], "answers": [], "right": [], "accepted": [], "explanation": "Cosine divides by the norms."}
+            d = {"items": [
+                {**e, "kind": "true_false", "question": "Cosine ignores length.", "options": ["True", "False"], "answers": [0]},
+                {**e, "kind": "write", "question": "Cosine similarity divides the dot product by the ___.", "accepted": ["norms", "magnitudes"]},
+                {**e, "kind": "mcq", "question": "Why cosine?", "options": ["norms", "counts", "ids", "dates"], "answers": [0]},
+                {**e, "kind": "match", "question": "Match each term.", "options": ["dot", "norm", "cosine"], "right": ["sum of products", "length", "angle"]},
+                {**e, "kind": "multi", "question": "Which are true?", "options": ["a", "b", "c", "d"], "answers": [0, 2]},
+            ]}
         else:
             raise AssertionError(f"unexpected model {name}")
         out = output_model.model_validate(d, context=grounding)
