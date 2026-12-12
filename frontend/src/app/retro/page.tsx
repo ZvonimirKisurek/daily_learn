@@ -72,9 +72,9 @@ async function Content({ searchParams }: { searchParams: SearchParams }) {
   return (
     <div>
       <nav className="mb-5 flex items-center justify-between text-sm">
-        <Link href={`/retro?week=${shift(week, -7)}`} className="text-muted-foreground hover:text-foreground">← previous week</Link>
+        <Link href={`/retro?week=${shift(week, -7)}`} className="tap text-muted-foreground hover:text-foreground">← previous week</Link>
         <span className="font-medium">Week of {retro.week_start}{retro.roadmap_week ? ` · roadmap week ${retro.roadmap_week}` : ""}</span>
-        <Link href={`/retro?week=${shift(week, 7)}`} className="text-muted-foreground hover:text-foreground">next week →</Link>
+        <Link href={`/retro?week=${shift(week, 7)}`} className="tap text-muted-foreground hover:text-foreground">next week →</Link>
       </nav>
       {retro.theme_title && <p className="mb-2 text-lg font-semibold">{retro.theme_title}</p>}
       {retro.deliverable && <p className="mb-5 text-sm text-muted-foreground"><span className="eyebrow mr-2">Deliverable</span>{retro.deliverable}</p>}

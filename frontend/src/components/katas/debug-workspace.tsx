@@ -110,7 +110,7 @@ export function DebugWorkspace({ kata, debug }: { kata: KataDetail; debug: KataD
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
       <div className="space-y-5">
         <Card icon={Bug} title="The bug report">
           <Markdown compact>{debug.symptom}</Markdown>

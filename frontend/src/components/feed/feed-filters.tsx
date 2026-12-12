@@ -20,7 +20,7 @@ function Chip({ to, active, children }: { to: string; active: boolean; children:
       href={to}
       aria-current={active ? "true" : undefined}
       className={cn(
-        "rounded-full border px-3 py-1 text-xs transition-colors",
+        "rounded-full border px-3 py-2 text-xs transition-colors sm:py-1",
         active ? "border-primary/40 bg-primary/10 text-primary" : "text-muted-foreground hover:border-input hover:text-foreground",
       )}
     >

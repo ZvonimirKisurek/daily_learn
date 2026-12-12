@@ -19,7 +19,7 @@ export const maxDuration = 300;
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default function KataPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
-  return <Suspense fallback={<div className="grid gap-8 lg:grid-cols-2"><Skeleton className="h-96 rounded-2xl" /><Skeleton className="h-96 rounded-2xl" /></div>}><Content params={params} searchParams={searchParams} /></Suspense>;
+  return <Suspense fallback={<div className="grid grid-cols-1 gap-8 lg:grid-cols-2"><Skeleton className="h-96 rounded-2xl" /><Skeleton className="h-96 rounded-2xl" /></div>}><Content params={params} searchParams={searchParams} /></Suspense>;
 }
 
 const Block = ({ icon: Icon, title, children }: { icon: typeof Target; title: string; children: React.ReactNode }) => (
@@ -40,10 +40,10 @@ async function Content({ params, searchParams }: { params: Promise<{ id: string 
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 text-sm">
-        <Link href="/katas" className="inline-flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="size-4" /> All katas</Link>
+        <Link href="/katas" className="tap inline-flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="size-4" /> All katas</Link>
         <div className="flex gap-4">
-          {k.prev_id && <Link href={`/katas/${k.prev_id}${debug ? "" : "?mode=write"}`} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Previous</Link>}
-          {k.next_id && <Link href={`/katas/${k.next_id}${debug ? "" : "?mode=write"}`} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">Next <ArrowRight className="size-3.5" /></Link>}
+          {k.prev_id && <Link href={`/katas/${k.prev_id}${debug ? "" : "?mode=write"}`} className="tap inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Previous</Link>}
+          {k.next_id && <Link href={`/katas/${k.next_id}${debug ? "" : "?mode=write"}`} className="tap inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">Next <ArrowRight className="size-3.5" /></Link>}
         </div>
       </div>
       <Reveal>
@@ -64,7 +64,7 @@ async function Content({ params, searchParams }: { params: Promise<{ id: string 
           </div>
         </header>
       </Reveal>
-      {debug ? <DebugWorkspace kata={k} debug={debug} /> : <div className="grid gap-8 lg:grid-cols-2">
+      {debug ? <DebugWorkspace kata={k} debug={debug} /> : <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         <div className="space-y-5">
           <Block icon={Target} title="The task"><Markdown compact>{k.task}</Markdown></Block>
           <Block icon={Compass} title="Why an AI engineer needs this"><Markdown compact>{k.why}</Markdown></Block>

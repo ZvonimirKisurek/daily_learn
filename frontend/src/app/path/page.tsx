@@ -97,7 +97,7 @@ function LevelRow({ l, p }: { l: PathLevel; p: Progress }) {
       <p className="mt-1 text-sm text-muted-foreground">{l.summary}</p>
       {current && (
         <>
-          <ol className="mt-3 grid gap-1.5 text-sm sm:grid-cols-2">
+          <ol className="mt-3 grid grid-cols-1 gap-1.5 text-sm sm:grid-cols-2">
             {l.topics.map((t, i) => (
               <li key={t} className="flex items-start gap-2">
                 <span className={cn("mt-1 size-2 shrink-0 rounded-full", i < p.lessons_done ? "bg-primary" : "bg-white/20")} />{t}

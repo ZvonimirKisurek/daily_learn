@@ -79,7 +79,7 @@ export function QuizView({ quiz, result, pending, error, onSubmit, onNext, onWri
       <div className="space-y-3" aria-busy>
         <p className="text-sm text-muted-foreground">Writing quick questions for this card…</p>
         <Skeleton className="h-7 w-3/4" />
-        <div className="grid gap-2 sm:grid-cols-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>
       </div>
     );
   }

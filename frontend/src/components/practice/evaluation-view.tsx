@@ -55,7 +55,7 @@ export function EvaluationView({ ev, result }: { ev: Evaluation; result?: Submis
       {ev.tests && (
         <section className="glass rounded-2xl p-5">
           <h3 className="eyebrow mb-3 flex items-center gap-2"><FlaskConical className="size-3.5" /> Acceptance tests: {ev.tests.passed}/{ev.tests.expected} passed</h3>
-          <ul className="grid gap-1.5 font-mono text-[13px] sm:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-1.5 font-mono text-[13px] sm:grid-cols-2">
             {Object.entries(ev.tests.results).map(([name, status]) => (
               <li key={name} className="flex items-center gap-2">
                 {status === "PASSED" ? <CheckCircle2 className="size-3.5 shrink-0 text-emerald-300" /> : <XCircle className="size-3.5 shrink-0 text-red-300" />}
@@ -84,7 +84,7 @@ export function EvaluationView({ ev, result }: { ev: Evaluation; result?: Submis
         </ul>
       </section>
 
-      <div className="grid gap-5 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         <section className="glass rounded-2xl p-5"><h3 className="eyebrow mb-3 !text-emerald-300">What went well</h3><List items={ev.strengths} tone="text-emerald-300" icon={CheckCircle2} /></section>
         <section className="glass rounded-2xl p-5"><h3 className="eyebrow mb-3 !text-red-300">What is wrong</h3>
           {ev.problems.length ? <List items={ev.problems} tone="text-red-300" icon={ShieldAlert} /> : <p className="text-sm text-muted-foreground">Nothing material.</p>}</section>

@@ -58,14 +58,14 @@ export function BetAdvisor({ overview, spot }: { overview: BetOverview; spot: nu
 
   return (
     <TerminalPanel title="Bet advisor · daily up/down" meta={`settles ${overview.defaults.settle_label}`}>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <form onSubmit={submit} className="space-y-4">
           <p className="text-sm leading-relaxed text-muted-foreground">
             Copy three numbers from the prediction site: <span className="text-foreground">your balance</span> and the two{" "}
             <span className="text-foreground">payouts</span> (for example 1.02x for UP and 8.31x for DOWN). You get: bet UP, bet DOWN and{" "}
             <span className="text-foreground">how many dollars</span>, or when to ask again.
           </p>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Label title="Your balance ($)" hint="Everything you have on the prediction site right now.">
               <input className={field} inputMode="decimal" required placeholder="200" value={form.balance} onChange={set("balance")} />
             </Label>

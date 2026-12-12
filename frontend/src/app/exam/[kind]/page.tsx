@@ -27,7 +27,7 @@ async function Content({ params, searchParams }: Props) {
   const track: Track = parseTrack((await searchParams).track);
   const [p, err] = await attempt(getProgress(track));
   if (!p) return <ApiProblem error={err} />;
-  const back = <Link href={withTrack("/path", track)} className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="size-4" /> {p.track_label} path</Link>;
+  const back = <Link href={withTrack("/path", track)} className="tap mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="size-4" /> {p.track_label} path</Link>;
 
   if (kind === "placement") {
     return (

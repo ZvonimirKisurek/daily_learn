@@ -47,20 +47,20 @@ export function AuditReview({ item, content, index, total }: { item: AuditItem; 
           </label>
         ))}
       </fieldset>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <input suppressHydrationWarning aria-label="Reviewer" placeholder="Your name" value={reviewer} onChange={(e) => setReviewer(e.target.value)} className="rounded-md border bg-transparent px-2 py-1 text-sm" />
-        <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as "R1" | "R2")} className="rounded-md border bg-transparent px-2 py-1 text-sm">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <input suppressHydrationWarning aria-label="Reviewer" placeholder="Your name" value={reviewer} onChange={(e) => setReviewer(e.target.value)} className="rounded-md border bg-transparent px-2 py-2 text-sm sm:py-1" />
+        <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as "R1" | "R2")} className="rounded-md border bg-transparent px-2 py-2 text-sm sm:py-1">
           <option value="R2">R2 outside reviewer</option><option value="R1">R1 learner</option>
         </select>
-        <input aria-label="Minutes" type="number" min={0} max={600} placeholder="Minutes" value={minutes} onChange={(e) => setMinutes(e.target.value)} className="rounded-md border bg-transparent px-2 py-1 text-sm" />
+        <input aria-label="Minutes" type="number" min={0} max={600} placeholder="Minutes" value={minutes} onChange={(e) => setMinutes(e.target.value)} className="rounded-md border bg-transparent px-2 py-2 text-sm sm:py-1" />
       </div>
-      <textarea aria-label="Notes" placeholder="Notes: what is wrong, the correct answer, a source" value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="w-full rounded-md border bg-transparent px-2 py-1 text-sm" />
+      <textarea aria-label="Notes" placeholder="Notes: what is wrong, the correct answer, a source" value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="w-full rounded-md border bg-transparent px-2 py-2 text-sm sm:py-1" />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap gap-2">
         {VERDICTS.map((v) => (
-          <button key={v} type="button" disabled={pending || !reviewer.trim()} onClick={() => send(v)} className="rounded-md border px-3 py-1 text-sm capitalize disabled:opacity-50">{v}</button>
+          <button key={v} type="button" disabled={pending || !reviewer.trim()} onClick={() => send(v)} className="rounded-md border px-3 py-2 text-sm capitalize sm:py-1 disabled:opacity-50">{v}</button>
         ))}
-        {index + 1 < total && <button type="button" onClick={() => router.push(`/audit?i=${index + 1}`)} className="ml-auto text-sm text-muted-foreground underline">Skip</button>}
+        {index + 1 < total && <button type="button" onClick={() => router.push(`/audit?i=${index + 1}`)} className="tap ml-auto px-2 text-sm text-muted-foreground underline">Skip</button>}
       </div>
     </article>
   );
