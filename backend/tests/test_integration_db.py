@@ -56,7 +56,7 @@ class FakeLLM:
         elif name == "AcceptanceSuite":
             d = acceptance_dict()
         elif name == "RecallCheck":
-            d = {"verdict": "partial" if "PARTIAL" in user else "correct", "missing_points": [], "model_answer": "Because it normalises length.",
+            d = {"verdict": "incorrect" if "WRONGANSWER" in user else "partial" if "PARTIAL" in user else "correct", "missing_points": [], "model_answer": "Because it normalises length.",
                  "feedback": "Good recall."}
         elif name == "RecallQuiz":
             e = {"options": [], "answers": [], "right": [], "accepted": [], "explanation": "Cosine divides by the norms."}
