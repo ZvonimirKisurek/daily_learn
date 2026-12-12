@@ -142,30 +142,31 @@ async def review_quiz(card_id: UUID, pool: Pool, cfg: Cfg, llm: Annotated[object
 
 @router.post("/reviews/{card_id}/quiz", response_model=ReviewQuizAnswerOut)
 async def review_quiz_answer(card_id: UUID, body: ReviewQuizAnswerIn, pool: Pool, cfg: Cfg, llm: Annotated[object, Depends(get_llm)]):
-    """Mark the answer and schedule the card: fully right = good (3); anything wrong = again (1, back this round).
-    A written answer that is not an accepted spelling is judged by the AI against the source (synonyms count)."""
+    """Mark the answer and schedule the card: perfect = good (3); passed but not perfect = hard (2); else again (1, back
+    this round). Select-all passes at 75% of options right. A written answer passes if accepted or close (another form
+    of the word, a looser typo); otherwise the AI judges meaning against the source, and "partial" passes too."""
     row, quiz = await _quiz(pool, cfg, llm, card_id)
     if body.variant >= len(quiz["items"]):
         raise HTTPException(422, "no such question")
     item = quiz["items"][body.variant]
     try:
-        correct, answers, logged = quizmod.mark(item, card_id, body.variant, body.choices, body.text)
+        score, answers, logged = quizmod.mark(item, card_id, body.variant, body.choices, body.text)
     except quizmod.BadAnswer as exc:
         raise HTTPException(422, str(exc)) from None
     feedback = None
-    if correct is None:  # a written answer that is not an accepted spelling: let the AI judge meaning
+    if score is None:  # a written answer that is neither accepted nor close: let the AI judge meaning
         reference = f"{row['context']}\n\nAccepted answers: {', '.join(item['accepted'])}"
         try:
             check: RecallCheck = await run_in_threadpool(
                 llm.generate, system=prompts.RECALL_SYSTEM, user=prompts.build_recall_prompt(item["question"], reference, body.text),
                 output_model=RecallCheck, grounding=GroundingContext(frozenset(), frozenset()), temperature=cfg.temp_recall)
-            correct, feedback = check.verdict == "correct", check.feedback
+            score, feedback = {"correct": 1.0, "partial": quizmod.CLOSE, "incorrect": 0.0}[check.verdict], check.feedback
         except (LLMBudgetExceeded, LLMError, openai.OpenAIError):
-            correct = False  # no judge available: only accepted spellings count
-    grade = 3 if correct else 1
+            score = 0.0  # no judge available: only accepted or close spellings count
+    correct, grade = quizmod.passed(item["kind"], score), quizmod.grade_for(item["kind"], score)
     async with pool.connection() as conn:
         out = await mq.grade_card(conn, card_id, grade, f"[quiz {item['kind']}] {logged}",
-                                  {"quiz": item, "choices": body.choices, "text": body.text, "correct": correct}, _today(cfg))
+                                  {"quiz": item, "choices": body.choices, "text": body.text, "score": score, "correct": correct}, _today(cfg))
     return {"correct": correct, "answers": answers, "accepted": item["accepted"], "explanation": item["explanation"],
             "feedback": feedback, "grade": grade, "next_due": out["next_due"], "remaining_due": out["remaining_due"]}
 

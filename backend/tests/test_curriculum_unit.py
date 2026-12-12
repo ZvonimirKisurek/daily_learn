@@ -218,8 +218,21 @@ def test_review_quiz_item_shapes_and_marking():
     item = {"kind": "match", "question": "q", "options": ["a", "b", "c"], "right": ["x", "y", "z"]}
     shown = q.public(item, cid, 2)["right"]
     ok = [shown.index(t) for t in "xyz"]
-    assert q.mark(item, cid, 2, ok, "")[0] is True and q.mark(item, cid, 2, ok[1:] + ok[:1], "")[0] is False
+    assert q.mark(item, cid, 2, ok, "")[0] == 1.0 and q.mark(item, cid, 2, ok[1:] + ok[:1], "")[0] == 0.0
     with _pt.raises(q.BadAnswer):
         q.mark(item, cid, 2, [0, 0, 1], "")
-    assert q.mark({"kind": "write", "options": [], "accepted": ["norm"]}, cid, 0, [], "the norm")[0] is True
+    assert q.mark({"kind": "write", "options": [], "accepted": ["norm"]}, cid, 0, [], "the norm")[0] == 1.0
     assert q.mark({"kind": "write", "options": [], "accepted": ["norm"]}, cid, 0, [], "angle")[0] is None  # AI decides
+    # similar written answers pass as "close"
+    assert q.text_score("regularize", ["regularization"]) == q.CLOSE
+    assert q.text_score("gradient", ["gradient descent"]) == q.CLOSE
+    assert q.text_score("overfit", ["overfitting"]) == q.CLOSE
+    assert q.text_score("dropout", ["regularization"]) is None
+    # select all: share of options handled right; 75% passes as hard, 100% as good
+    multi = {"kind": "multi", "options": ["a", "b", "c", "d"], "answers": [0, 2]}
+    assert q.mark(multi, cid, 0, [0, 2], "")[0] == 1.0 and q.grade_for("multi", 1.0) == 3
+    s75 = q.mark(multi, cid, 0, [0], "")[0]
+    assert s75 == 0.75 and q.passed("multi", s75) and q.grade_for("multi", s75) == 2
+    s50 = q.mark(multi, cid, 0, [0, 1], "")[0]
+    assert s50 == 0.5 and not q.passed("multi", s50) and q.grade_for("multi", s50) == 1
+    assert not q.passed("match", 2 / 3) and q.passed("write", q.CLOSE) and q.grade_for("write", q.CLOSE) == 2

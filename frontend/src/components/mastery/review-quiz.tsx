@@ -17,7 +17,8 @@ const key = "mt-0.5 inline-flex size-6 shrink-0 items-center justify-center roun
  * One review question, five kinds. Interaction state lives here (remounted per card); the server marks the answer.
  *   mcq / true_false: click (or 1-4) answers at once.   multi: toggle (1-5), then Check (Enter).
  *   match: click a left item, then its partner on the right (or the other way round); click a pair again to undo.
- *   write: type 1-3 words, Enter. A synonym the server's list lacks is judged by the AI.
+ *   write: type 1-3 words, Enter. Close answers pass; a synonym the server's list lacks is judged by the AI.
+ * Select all passes at 75% of options right. A pass that is not perfect shows "Close enough" (graded hard).
  */
 export function QuizView({ quiz, result, pending, error, onSubmit, onNext, onWrite }: {
   quiz: ReviewQuiz | null; result: ReviewQuizResult | null; pending: boolean; error: string | null;
@@ -152,9 +153,9 @@ export function QuizView({ quiz, result, pending, error, onSubmit, onNext, onWri
         <div className={cn("mt-5 rounded-xl border p-4", result.correct ? "border-emerald-400/30 bg-emerald-400/5" : "border-red-400/30 bg-red-400/5")}>
           <div className={cn("mb-1 flex items-center gap-1.5 font-medium", result.correct ? "text-emerald-300" : "text-red-300")}>
             {result.correct ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
-            {result.correct ? "Right" : "Not quite: this card is reshuffled back into the round"}
+            {result.correct ? (result.grade >= 3 ? "Right" : "Close enough: counts as right, it comes back a bit sooner") : "Not quite: this card is reshuffled back into the round"}
           </div>
-          {kind === "write" && <p className="text-sm text-muted-foreground">Answer: <span className="text-foreground">{result.accepted.join(" / ")}</span></p>}
+          {kind === "write" && result.grade < 3 && <p className="text-sm text-muted-foreground">Answer: <span className="text-foreground">{result.accepted.join(" / ")}</span></p>}
           {result.feedback && <p className="mt-1 text-sm text-muted-foreground">{result.feedback}</p>}
           <p className="mt-1 text-[15px] leading-relaxed">{result.explanation}</p>
           <div className="mt-4 flex items-center justify-end gap-3">

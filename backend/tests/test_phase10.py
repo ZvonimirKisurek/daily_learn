@@ -333,8 +333,8 @@ async def test_overdue_reviews_lock_new_work_until_answered(client, db):
         seen.add(q["kind"])
         if q["kind"] == "match":
             ok = [q["right"].index(t) for t in terms]
-        wrong = {"mcq": {"choices": [1]}, "true_false": {"choices": [1]}, "multi": {"choices": [0]},
-                 "match": {"choices": ok[1:] + ok[:1]} if q["kind"] == "match" else None, "write": {"text": "PARTIAL nonsense"}}[q["kind"]]
+        wrong = {"mcq": {"choices": [1]}, "true_false": {"choices": [1]}, "multi": {"choices": [1]},
+                 "match": {"choices": ok[1:] + ok[:1]} if q["kind"] == "match" else None, "write": {"text": "WRONGANSWER"}}[q["kind"]]
         r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": q["variant"], **wrong})).json()
         assert not r["correct"] and r["grade"] == 1 and r["explanation"], (q, r)
     assert seen == set(kinds)
@@ -349,9 +349,20 @@ async def test_overdue_reviews_lock_new_work_until_answered(client, db):
     r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": m, "choices": ok})).json()
     assert r["correct"] and r["answers"] == ok
     assert (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": m, "choices": [0, 0, 1]})).status_code == 422
-    # a written synonym the list lacks is judged by the AI (the fake says "correct" unless PARTIAL)
-    r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": kinds.index("write"), "text": "vector lengths"})).json()
-    assert r["correct"] and r["feedback"]
+    # a written synonym the list lacks is judged by the AI (the fake: "correct", PARTIAL -> partial, WRONGANSWER -> incorrect)
+    w = kinds.index("write")
+    r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": w, "text": "vector lengths"})).json()
+    assert r["correct"] and r["grade"] == 3 and r["feedback"]
+    r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": w, "text": "PARTIAL lengths"})).json()
+    assert r["correct"] and r["grade"] == 2  # "similar" passes, as hard
+    r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": w, "text": "vector magnitude"})).json()
+    assert r["correct"] and r["grade"] == 2 and r["feedback"] is None  # close to "magnitudes" without asking the AI
+    # select all: 3 of 4 options right passes (as hard); 2 of 4 does not
+    mu = kinds.index("multi")
+    r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": mu, "choices": [0]})).json()
+    assert r["correct"] and r["grade"] == 2
+    r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": mu, "choices": [0, 1]})).json()
+    assert not r["correct"] and r["grade"] == 1
     _sql(db, "delete from review_log")
     _sql(db, "update review_cards set reps=0, lapses=0, interval_days=0, ease=2.5, due_on=%s where source = 'chapter'", TODAY - timedelta(days=1))
     for i, c in enumerate(due):
