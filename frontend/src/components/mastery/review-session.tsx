@@ -4,14 +4,14 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, BookOpen, CheckCircle2, EyeOff, HelpCircle, Loader2, PenLine, Sparkles, TriangleAlert, Wand2, XCircle } from "lucide-react";
+import { ArrowRight, BookOpen, CheckCircle2, EyeOff, HelpCircle, Loader2, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
 import { answerReviewQuizAction, checkReviewAction, gradeReviewAction, reviewQuizAction, revealReferenceAction, suspendReviewAction } from "@/app/actions";
 import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { skillLabel } from "@/lib/skills";
-import type { RecallCheck, ReviewCard, ReviewQuiz, ReviewQuizResult } from "@/lib/types";
+import type { RecallCheck, ReviewCard, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult } from "@/lib/types";
+import { QuizView } from "./review-quiz";
 import { cn } from "@/lib/utils";
 
 const SOURCE: Record<ReviewCard["source"], string> = { chapter: "Chapter question", teachback: "Teach-back", primary_source: "Primary source" };
@@ -25,9 +25,10 @@ const VERDICT = { correct: "text-emerald-300", partial: "text-amber-300", incorr
 const MIN_CHARS = 3; // the backend's floor for an answer (anything above "again" needs one)
 
 /**
- * One card at a time, as a quiz: a multiple-choice or true/false question about the card (keys 1-4 answer), marked by the
- * server, with an explanation either way. Right = "good", wrong = "again" (it comes back this session as a different
- * question). The next card's quiz is prefetched so the round stays fast.
+ * One card at a time, as a quiz that rotates through five kinds (pick one, true/false, select all, match pairs, write it;
+ * see review-quiz.tsx), marked by the server, with an explanation either way. Fully right = "good"; anything wrong =
+ * "again" and the card is reshuffled back into the round, where it returns as a different kind of question.
+ * The next card's quiz is prefetched so the round stays fast.
  * "Write it instead" switches the card to the typed recall flow: type an answer from memory, the AI checks it and
  * proposes the grade (lower it, or raise it one step at most); "I don't know" shows the answer and grades "again".
  * That typed flow is also the fallback when the quiz cannot be written (AI budget, migration 27 not applied).
@@ -44,7 +45,6 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
   const [remaining, setRemaining] = useState(0);  // still due after this short session
   const [mode, setMode] = useState<"quiz" | "write">("quiz");
   const [quiz, setQuiz] = useState<ReviewQuiz | null>(null);
-  const [picked, setPicked] = useState<number | null>(null);
   const [result, setResult] = useState<ReviewQuizResult | null>(null);
   const [right, setRight] = useState(0);
   const prefetched = useRef(new Set<string>());
@@ -54,7 +54,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
 
   function reset() {
     setAnswer(""); setCheck(null); setReference(null); setError(null); setGaveUp(false); setCheckFailed(false);
-    setMode("quiz"); setQuiz(null); setPicked(null); setResult(null);
+    setMode("quiz"); setQuiz(null); setResult(null);
   }
   const cardKey = card ? card.id + card.lapses : "";
 
@@ -72,12 +72,12 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
     return () => { live = false; };
   }, [cardKey]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  function choose(i: number) {
+  function submit(a: ReviewQuizAnswer) {
     if (!card || !quiz || result || pending) return;
-    setPicked(i);
+    setError(null);
     start(async () => {
-      const r = await answerReviewQuizAction(card.id, quiz.variant, i);
-      if (!r.ok) { setPicked(null); return setError(r.error); }
+      const r = await answerReviewQuizAction(card.id, quiz.variant, a);
+      if (!r.ok) return setError(r.error);
       setResult(r.data);
       setRemaining(r.data.remaining_due);
       if (r.data.correct) setRight((n) => n + 1);
@@ -86,21 +86,9 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
   function next() {
     if (!card || !result) return;
     setDone((n) => n + 1);
-    setQueue((q) => (result.correct ? q.slice(1) : [...q.slice(1), { ...card, lapses: card.lapses + 1 }]));
+    setQueue((q) => (result.correct ? q.slice(1) : reshuffle(q.slice(1), { ...card, lapses: card.lapses + 1 })));
     reset();
   }
-  // keyboard: 1-4 pick an option, Enter goes on
-  useEffect(() => {
-    if (mode !== "quiz") return;
-    function onKey(e: KeyboardEvent) {
-      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
-      const n = Number(e.key);
-      if (quiz && !result && n >= 1 && n <= quiz.options.length) choose(n - 1);
-      else if (result && e.key === "Enter") { e.preventDefault(); next(); }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
   const typed = answer.trim().length >= MIN_CHARS;
   const committed = !!check || gaveUp || checkFailed;  // past the "recall" step: the source may be shown
 
@@ -175,7 +163,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
             {card.reps > 0 && <Badge variant="outline">interval {Math.round(card.interval_days)}d</Badge>}
             {card.lapses > 0 && <Badge variant="warn">{card.lapses} lapse{card.lapses === 1 ? "" : "s"}</Badge>}
           </div>
-          {mode === "quiz" ? <QuizView quiz={quiz} picked={picked} result={result} pending={pending} onChoose={choose} onNext={next} error={error}
+          {mode === "quiz" ? <QuizView key={cardKey} quiz={quiz} result={result} pending={pending} onSubmit={submit} onNext={next} error={error}
                                        onWrite={() => { setError(null); setMode("write"); }} />
             : <h2 className="text-xl font-semibold leading-snug">{card.prompt}</h2>}
           {mode === "quiz" && result && (
@@ -265,65 +253,9 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
   );
 }
 
-const LETTERS = ["A", "B", "C", "D"];
-
-/** The quiz for one card: options as big buttons (or keys 1-4), then right/wrong with the explanation. */
-function QuizView({ quiz, picked, result, pending, error, onChoose, onNext, onWrite }: {
-  quiz: ReviewQuiz | null; picked: number | null; result: ReviewQuizResult | null; pending: boolean; error: string | null;
-  onChoose: (i: number) => void; onNext: () => void; onWrite: () => void;
-}) {
-  if (!quiz) {
-    return (
-      <div className="space-y-3" aria-busy>
-        <p className="text-sm text-muted-foreground">Writing a quick question for this card…</p>
-        <Skeleton className="h-7 w-3/4" />
-        <div className="grid gap-2 sm:grid-cols-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>
-      </div>
-    );
-  }
-  const tf = quiz.kind === "true_false";
-  return (
-    <div>
-      <div className="eyebrow mb-2 !text-xs">{tf ? "True or false?" : "Pick one"}</div>
-      <h2 className="text-xl font-semibold leading-snug">{quiz.question}</h2>
-      <div className={cn("mt-5 grid gap-2", tf ? "grid-cols-2" : "sm:grid-cols-2")}>
-        {quiz.options.map((o, i) => {
-          const isAnswer = result?.answer === i;
-          const wrongPick = result && picked === i && !result.correct;
-          return (
-            <button key={i} onClick={() => onChoose(i)} disabled={!!result || pending}
-              className={cn("flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3 text-left text-[15px] transition-colors enabled:hover:border-primary/50 enabled:hover:bg-primary/5",
-                picked === i && !result && "border-primary/60 bg-primary/10",
-                isAnswer && "border-emerald-400/60 bg-emerald-400/10",
-                wrongPick && "border-red-400/60 bg-red-400/10",
-                result && !isAnswer && !wrongPick && "opacity-50")}>
-              <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-white/15 text-xs text-muted-foreground">
-                {pending && picked === i ? <Loader2 className="size-3.5 animate-spin" /> : tf ? i + 1 : LETTERS[i]}
-              </span>
-              <span>{o}</span>
-            </button>
-          );
-        })}
-      </div>
-      {error && <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-destructive"><TriangleAlert className="mt-0.5 size-4 shrink-0" /> {error}</p>}
-      {result ? (
-        <div className={cn("mt-5 rounded-xl border p-4", result.correct ? "border-emerald-400/30 bg-emerald-400/5" : "border-red-400/30 bg-red-400/5")}>
-          <div className={cn("mb-1 flex items-center gap-1.5 font-medium", result.correct ? "text-emerald-300" : "text-red-300")}>
-            {result.correct ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
-            {result.correct ? "Right" : "Not quite: this card comes back later in this round"}
-          </div>
-          <p className="text-[15px] leading-relaxed">{result.explanation}</p>
-          <div className="mt-4 flex items-center justify-end gap-3">
-            <span className="text-xs text-muted-foreground">Enter</span>
-            <Button onClick={onNext} autoFocus>Next <ArrowRight /></Button>
-          </div>
-        </div>
-      ) : (
-        <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-          <span>Keys {tf ? "1-2" : "1-4"} to answer</span>
-          <button onClick={onWrite} className="inline-flex items-center gap-1 hover:text-foreground"><PenLine className="size-3.5" /> Write it in my own words instead</button>
-        </div>
-      )}
-    </div>
-  );
+/** A missed card goes back into the round at a random spot, at least two cards later when the round allows. */
+function reshuffle(rest: ReviewCard[], missed: ReviewCard): ReviewCard[] {
+  const min = Math.min(rest.length, 2);
+  const at = min + Math.floor(Math.random() * (rest.length - min + 1));
+  return [...rest.slice(0, at), missed, ...rest.slice(at)];
 }

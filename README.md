@@ -61,7 +61,7 @@ celery -A app.celery_app worker -l info & celery -A app.celery_app beat -l info
 
 ```
 chapter "Check Your Understanding" ─┐
-primary source guiding question ────┼─► review cards ─► /review: quick quiz (A-D / true-false) ─► right = good, wrong = again ─► SM-2
+primary source guiding question ────┼─► review cards ─► /review: rotating quiz (pick / T-F / select all / match / write) ─► right = good, wrong = again + reshuffled ─► SM-2
 week's core questions (teach-back) ─┘                                                                       │
                                                   cards due before today ──► 423 on new tasks ◄─────────────┘   (review gate)
 /retro on Sunday: teach-back answered + evidence per milestone + decision ──► unlocks next week                (retro gate)

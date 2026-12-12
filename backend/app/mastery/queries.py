@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from app.config import Settings
 from app.curriculum import roadmap as roadmap_mod
 from app.curriculum.skills import apply_delta, compute_delta
+from app.curriculum.schemas import QUIZ_VERSION
 from app.mastery import mathdrill, srs
 
 CARD_COLS = ("id, source, skill_slug, prompt, due_on, reps, lapses, interval_days, ease, task_id, week_start, last_reviewed_at, "
@@ -119,18 +120,25 @@ QUIZ_MIGRATION = "the review quiz needs migration 27 (supabase/migrations/202612
 
 
 async def cached_quiz(conn: AsyncConnection, card_id: UUID) -> dict | None:
-    """The card's cached quiz, or None if not generated yet. Rejected(503) until migration 27 is applied: without the
-    cache, marking an answer would regenerate a different quiz."""
+    """The card's cached quiz, or None if not generated yet (or cached in an older shape). Rejected(503) until migration
+    27 is applied: without the cache, marking an answer would regenerate a different quiz."""
     try:
         async with conn.transaction():  # a savepoint: a missing column must not poison the caller's transaction
             row = await (await conn.execute("select quiz from review_cards where id=%s", (card_id,))).fetchone()
     except UndefinedColumn:
         raise Rejected(503, QUIZ_MIGRATION) from None
-    return row["quiz"] if row else None
+    quiz = row["quiz"] if row else None
+    return quiz if quiz and quiz.get("v") == QUIZ_VERSION else None
+
+
+async def review_count(conn: AsyncConnection, card_id: UUID) -> int:
+    return (await (await conn.execute("select count(*) as n from review_log where card_id=%s", (card_id,))).fetchone())["n"]
 
 
 async def save_quiz(conn: AsyncConnection, card_id: UUID, quiz: dict) -> None:
-    await conn.execute("update review_cards set quiz=%s where id=%s and quiz is null", (Jsonb(quiz), card_id))
+    """First writer wins; an older-shape cache is replaced."""
+    await conn.execute("update review_cards set quiz=%s where id=%s and (quiz is null or coalesce((quiz->>'v')::int, 1) < %s)",
+                       (Jsonb(quiz), card_id, QUIZ_VERSION))
 
 
 async def suspend_card(conn: AsyncConnection, card_id: UUID, suspended: bool) -> dict | None:

@@ -317,16 +317,41 @@ async def test_overdue_reviews_lock_new_work_until_answered(client, db):
     assert (await client.post(f"/api/reviews/{due[0]['id']}/grade", json={"grade": 3, "answer": "  "})).status_code == 422
     too_kind = {"grade": 4, "answer": "PARTIAL because of norms", "feedback": {**check}}
     assert (await client.post(f"/api/reviews/{due[0]['id']}/grade", json=too_kind)).status_code == 422
-    # the quiz: the answer stays on the server, a right choice schedules "good", a wrong one "again" (and rotates the variant)
-    q = (await client.get(f"/api/reviews/{due[0]['id']}/quiz")).json()
-    assert q["variant"] == 0 and q["kind"] == "mcq" and len(q["options"]) == 4 and "answer" not in q
-    bad = (await client.post(f"/api/reviews/{due[0]['id']}/quiz", json={"variant": 0, "choice": 2})).json()
-    assert not bad["correct"] and bad["answer"] == 0 and bad["grade"] == 1 and bad["explanation"]
-    q2 = (await client.get(f"/api/reviews/{due[0]['id']}/quiz")).json()
-    assert q2["variant"] == 1 and q2["question"] == "What does it divide by?"  # cached quiz, next variant
-    good = (await client.post(f"/api/reviews/{due[0]['id']}/quiz", json={"variant": 1, "choice": 1})).json()
-    assert good["correct"] and good["grade"] == 3
-    assert (await client.post(f"/api/reviews/{due[0]['id']}/quiz", json={"variant": 2, "choice": 3})).status_code == 422  # T/F has 2
+    # the quiz: five kinds per card, cached in display order; the answer stays on the server; fully right = good, else again
+    cid = due[0]["id"]
+    q = (await client.get(f"/api/reviews/{cid}/quiz")).json()
+    cached = _sql(db, "select quiz from review_cards where id = %s", cid)[0][0]
+    assert cached["v"] == 2 and [i["kind"] for i in cached["items"]] == ["mcq", "multi", "match", "write", "true_false"]
+    assert "answers" not in q and "accepted" not in q and q["kind"] == cached["items"][q["variant"]]["kind"]
+    from uuid import UUID
+    from app.mastery import quiz as quizmod
+    kinds = [i["kind"] for i in cached["items"]]
+    terms = ["sum of products", "length", "angle"]
+    seen = set()
+    for _ in range(5):  # every review rotates the kind, so five wrong answers walk through all five
+        q = (await client.get(f"/api/reviews/{cid}/quiz")).json()
+        seen.add(q["kind"])
+        if q["kind"] == "match":
+            ok = [q["right"].index(t) for t in terms]
+        wrong = {"mcq": {"choices": [1]}, "true_false": {"choices": [1]}, "multi": {"choices": [0]},
+                 "match": {"choices": ok[1:] + ok[:1]} if q["kind"] == "match" else None, "write": {"text": "PARTIAL nonsense"}}[q["kind"]]
+        r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": q["variant"], **wrong})).json()
+        assert not r["correct"] and r["grade"] == 1 and r["explanation"], (q, r)
+    assert seen == set(kinds)
+    # right answers, one per kind
+    for kind, body in [("mcq", {"choices": [0]}), ("multi", {"choices": [2, 0]}), ("write", {"text": "The Norms!"}), ("true_false", {"choices": [0]})]:
+        r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": kinds.index(kind), **body})).json()
+        assert r["correct"] and r["grade"] == 3, (kind, r)
+    m = kinds.index("match")
+    shown = quizmod.public(cached["items"][m], UUID(cid), m)["right"]
+    assert sorted(shown) == sorted(terms) and shown != terms  # shuffled, never in answer order
+    ok = [shown.index(t) for t in terms]
+    r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": m, "choices": ok})).json()
+    assert r["correct"] and r["answers"] == ok
+    assert (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": m, "choices": [0, 0, 1]})).status_code == 422
+    # a written synonym the list lacks is judged by the AI (the fake says "correct" unless PARTIAL)
+    r = (await client.post(f"/api/reviews/{cid}/quiz", json={"variant": kinds.index("write"), "text": "vector lengths"})).json()
+    assert r["correct"] and r["feedback"]
     _sql(db, "delete from review_log")
     _sql(db, "update review_cards set reps=0, lapses=0, interval_days=0, ease=2.5, due_on=%s where source = 'chapter'", TODAY - timedelta(days=1))
     for i, c in enumerate(due):

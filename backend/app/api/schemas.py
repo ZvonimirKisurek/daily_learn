@@ -687,22 +687,26 @@ class RecallOut(BaseModel):
 
 
 class ReviewQuizOut(BaseModel):
-    """One quick question for a due card. The right answer stays on the server until you choose."""
+    """One quick question for a due card. The answer stays on the server until you answer."""
     variant: int
-    kind: Literal["mcq", "true_false"]
+    kind: Literal["mcq", "true_false", "multi", "match", "write"]
     question: str
-    options: list[str]
+    options: list[str]  # match: the left column
+    right: list[str]  # match only: the right column, shuffled
 
 
 class ReviewQuizAnswerIn(BaseModel):
     variant: int = Field(ge=0, le=9)
-    choice: int = Field(ge=0, le=3)
+    choices: list[int] = Field(default_factory=list, max_length=5, description="mcq/true_false: [i]; multi: every picked i; match: for each left item, the shown position of its right item")
+    text: str = Field(default="", max_length=300, description="write: your answer")
 
 
 class ReviewQuizAnswerOut(BaseModel):
     correct: bool
-    answer: int
+    answers: list[int]  # mcq/true_false/multi: right option indices; match: each left item's right position
+    accepted: list[str]  # write: accepted answers
     explanation: str
+    feedback: str | None = None  # write, when the AI judged it
     grade: int
     next_due: date
     remaining_due: int
