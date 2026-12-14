@@ -4,7 +4,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "katex/dist/katex.min.css";
 import "highlight.js/styles/github-dark.css";
-import { Activity } from "lucide-react";
+import { Activity, LogOut } from "lucide-react";
 import { MobileTabBar, NavLinks } from "@/components/nav-links";
 import { NotebookProvider, NotebookRouteSync } from "@/components/reading/notebook-context";
 import { NotebookDrawerHost, NotebookFab } from "@/components/reading/notebook-fab";
@@ -39,6 +39,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </div>
             {/* usePathname() is request-time data on dynamic routes (/read/[taskId]) so it must stream behind Suspense */}
             <Suspense fallback={<div className="h-8 w-40" aria-hidden />}><NavLinks /></Suspense>
+            {/* Log out of THIS browser (the login is otherwise remembered for a year). A POST form, so a link can't log you out. */}
+            <form method="post" action="/api/auth/logout" className="ml-auto shrink-0">
+              <button type="submit" title="Log out" aria-label="Log out"
+                className="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+                <LogOut className="size-4" aria-hidden />
+              </button>
+            </form>
           </div>
         </header>
         {/* pb-28 on phones: room for the bottom tab bar, so the last lines of a page are never hidden behind it */}

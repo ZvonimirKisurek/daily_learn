@@ -34,7 +34,7 @@ Peak load is one summary batch every few seconds for ~1 minute, a few times a da
 ## Security before a public deployment
 | Concern | State | You do |
 |---|---|---|
-| Strangers using the app / triggering LLM spend | Basic-auth gate in `frontend/src/proxy.ts`; API behind a bearer token | Set `BASIC_AUTH_*` to a long random password (20+ chars; Basic auth has no rate limit); HTTPS only |
+| Strangers using the app / triggering LLM spend | Login gate in `frontend/src/proxy.ts` (log in once on /login; signed HttpOnly, Secure, SameSite=Lax cookie for 1 year, renewed while used; 1 s delay per wrong try, 10 wrong tries per IP = 15 min lockout); API behind a bearer token | Set `BASIC_AUTH_*` to a long random password (20+ chars); HTTPS only; change the password to log out every device |
 | **Rotating `API_TOKEN` with no downtime** | API accepts comma-separated tokens | `openssl rand -hex 32`; API `API_TOKEN="NEW,OLD"`; set Vercel `API_TOKEN=NEW` and redeploy; then API `API_TOKEN=NEW`. Rotate every ~90 days or on suspicion |
 | Public API docs | `ENABLE_DOCS=false` in the Docker image | Verify `/docs` returns 404 on the deployed API |
 | Secrets in the repo | `.env*` git-ignored; `.env.example` holds no secrets | Use platform/GitHub secrets only; never `NEXT_PUBLIC_*` for a secret; separate keys per environment |
