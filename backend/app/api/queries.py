@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from app.config import Settings
 from app.curriculum import levels as lv
 from app.curriculum.skills import apply_delta, compute_delta
+from app.mastery import habit
 
 
 class BadCursor(ValueError):
@@ -566,8 +567,6 @@ async def fetch_progress(conn: AsyncConnection, today: date, tz: str, lad: lv.La
     xp = await (await conn.execute(
         f"select coalesce(sum(amount), 0) as total, coalesce(sum(amount) filter (where {_tz_day('at')} = %(d)s), 0) as today from xp_events",
         {"tz": tz, "d": today})).fetchone()
-    days = await (await conn.execute(
-        "select day from daily_briefings where completed_at is not null and day > %s", (today - timedelta(days=400),))).fetchall()
     last = await (await conn.execute(
         """select correct, total, passed, submitted_at from exams where kind = 'level' and track = %s and level = %s and submitted_at is not null
            order by submitted_at desc limit 1""", (track, level.index))).fetchone()
@@ -589,7 +588,7 @@ async def fetch_progress(conn: AsyncConnection, today: date, tz: str, lad: lv.La
                  "attempts_max": lad.exam_attempts_per_day, "pass_percent": lad.pass_percent, "questions": lad.exam_questions,
                  "last": dict(last) if last else None, "open_exam_id": open_exam["id"] if open_exam else None},
         "xp_total": int(xp["total"]), "xp_today": int(xp["today"]),
-        "streak_days": lv.streak([d["day"] for d in days], today, weekend_lessons),
+        "streak_days": await habit.streak_days(conn, today, tz, weekend_lessons),  # same streak as /api/habit
         "knowledge_score": lv.knowledge_score(len(comps), len(lad.levels)),
         "placement": {"taken": st["p"]["placement_taken_at"] is not None, "available_today": not placement_today},
         "path": [{**x.model_dump(), "tier_name": lad.tier_name(x.tier), "status": status(x.index),

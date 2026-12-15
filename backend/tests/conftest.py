@@ -37,8 +37,16 @@ def _diagnose(pgdata) -> str:
 def pg_uri(tmp_path_factory):
     """On the GitHub runner the embedded server sometimes drops the connection while the FIRST migration runs ("server
     closed the connection unexpectedly"; main on 2026-12-11, 12-14 and 12-15, independent of the schema) and then
-    refuses to stop; a fresh data directory on the same runner fails the same way. Print the server log and the CPU
-    so the cause can be pinned down."""
+    refuses to stop; a fresh data directory on the same runner fails the same way. Cause: "terminated by signal 4:
+    Illegal instruction" on AMD EPYC runners without AVX-512 - the bundled build needs CPU features they lack. So CI
+    sets TEST_DATABASE_URL to a real pgvector Postgres; locally the embedded server is used and diagnosed on a crash."""
+    external = os.environ.get("TEST_DATABASE_URL")
+    if external:  # CI: a pgvector/pgvector:pg16 service container (pgserver's bundled build crashes on some runner CPUs)
+        with psycopg.connect(external, autocommit=True) as conn:
+            for m in MIGRATIONS:
+                conn.execute(m.read_text())
+        yield external
+        return
     pgserver = pytest.importorskip("pixeltable_pgserver")
     pgdata = tmp_path_factory.mktemp("pgdata")
     server = pgserver.get_server(pgdata, cleanup_mode="stop")

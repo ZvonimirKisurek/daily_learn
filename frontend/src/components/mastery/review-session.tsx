@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, BookOpen, CheckCircle2, EyeOff, HelpCircle, Loader2, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
+import { ArrowRight, BookOpen, Check, CheckCircle2, EyeOff, Flame, HelpCircle, Loader2, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
 import { answerReviewQuizAction, checkReviewAction, gradeReviewAction, reviewQuizAction, revealReferenceAction, suspendReviewAction } from "@/app/actions";
 import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +47,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
   const [quiz, setQuiz] = useState<ReviewQuiz | null>(null);
   const [result, setResult] = useState<ReviewQuizResult | null>(null);
   const [right, setRight] = useState(0);
+  const [wins, setWins] = useState<string[]>([]);  // prompts answered right this round: the session ends on what you proved
   const prefetched = useRef(new Set<string>());
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -80,7 +81,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
       if (!r.ok) return setError(r.error);
       setResult(r.data);
       setRemaining(r.data.remaining_due);
-      if (r.data.correct) setRight((n) => n + 1);
+      if (r.data.correct) { setRight((n) => n + 1); setWins((w) => [...w, card.prompt]); }
     });
   }
   function next() {
@@ -122,7 +123,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
       if (!r.ok) return setError(r.error);
       setDone((n) => n + 1);
       setRemaining(r.data.remaining_due);
-      if (g >= 3) setRight((n) => n + 1);
+      if (g >= 3) { setRight((n) => n + 1); setWins((w) => [...w, card.prompt]); }
       setQueue((q) => (g === 1 ? [...q.slice(1), { ...card, lapses: card.lapses + 1 }] : q.slice(1)));  // "again" comes back this session
       reset();
     });
@@ -142,8 +143,17 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-2xl p-8 text-center">
         <CheckCircle2 className="mx-auto mb-3 size-10 text-primary" />
         <p className="text-lg font-semibold">{done ? `Done: ${right} of ${done} right.` : "Nothing more is due today."}</p>
-        <p className="mt-1 text-sm text-muted-foreground">Cards come back just before you would forget them. New ones arrive with every chapter.</p>
-        {remaining > 0 && <Button className="mt-5" onClick={() => { setDone(0); setRight(0); router.refresh(); }}>Another short round ({remaining} still due) <ArrowRight /></Button>}
+        {right > 0 && (
+          <div className="mx-auto mt-4 max-w-md text-left">
+            <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-orange-300"><Flame className="size-4" /> Streak kept for today</p>
+            <p className="mt-3 text-xs uppercase tracking-wider text-muted-foreground">You just proved you know</p>
+            <ul className="mt-1.5 space-y-1 text-sm">
+              {wins.slice(-3).map((w, i) => <li key={i} className="flex gap-2"><Check className="mt-0.5 size-3.5 shrink-0 text-primary" /><span className="line-clamp-2">{w}</span></li>)}
+            </ul>
+          </div>
+        )}
+        <p className="mt-4 text-sm text-muted-foreground">Cards come back just before you would forget them. New ones arrive with every chapter.</p>
+        {remaining > 0 && <Button className="mt-5" onClick={() => { setDone(0); setRight(0); setWins([]); router.refresh(); }}>Another short round ({remaining} still due) <ArrowRight /></Button>}
         <Link href="/" className="mt-5 block text-sm text-primary underline-offset-4 hover:underline">Back to today&apos;s mission</Link>
       </motion.div>
     );
