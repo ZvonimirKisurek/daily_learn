@@ -16,14 +16,33 @@ os.environ.setdefault("LEARNER_MEMO", "false")  # legacy tests cover the essay p
 MIGRATIONS = sorted((Path(__file__).parents[2] / "supabase" / "migrations").glob("*.sql"))
 
 
-@pytest.fixture(scope="session")
-def pg_uri(tmp_path_factory):
-    pgserver = pytest.importorskip("pixeltable_pgserver")
-    server = pgserver.get_server(tmp_path_factory.mktemp("pgdata"), cleanup_mode="stop")
+def _start_and_migrate(pgserver, pgdata):
+    server = pgserver.get_server(pgdata, cleanup_mode="stop")
     uri = server.get_uri()
     with psycopg.connect(uri, autocommit=True) as conn:
         for m in MIGRATIONS:
             conn.execute(m.read_text())
+    return server, uri
+
+
+@pytest.fixture(scope="session")
+def pg_uri(tmp_path_factory):
+    """The embedded server occasionally dies on the GitHub runner while the FIRST migration runs ("server closed the
+    connection unexpectedly"; seen on main on 2026-12-11, 12-14 and 12-15, independent of the schema). When that
+    happens, print the server's log so the cause is visible in CI, and start once more on a fresh data directory."""
+    pgserver = pytest.importorskip("pixeltable_pgserver")
+    pgdata = tmp_path_factory.mktemp("pgdata")
+    try:
+        server, uri = _start_and_migrate(pgserver, pgdata)
+    except psycopg.OperationalError as exc:
+        log = pgdata / "log"
+        print(f"\nembedded Postgres failed during migrations ({exc}); server log:\n"
+              + (log.read_text()[-4000:] if log.exists() else "(no log file)"))
+        try:
+            pgserver.get_server(pgdata, cleanup_mode="stop").cleanup()
+        except Exception as stop_exc:  # noqa: BLE001 - the crashed server may already be gone
+            print(f"cleanup of the crashed server failed: {stop_exc}")
+        server, uri = _start_and_migrate(pgserver, tmp_path_factory.mktemp("pgdata_retry"))
     yield uri
     server.cleanup()
 
@@ -42,6 +61,8 @@ def db(pg_uri):
     with psycopg.connect(pg_uri, autocommit=True) as conn:
         conn.execute("truncate articles, sources, ingestion_runs, weekly_themes, daily_briefings, skill_history, llm_usage, review_cards, weekly_retros, math_attempts cascade")
         conn.execute("truncate exams, xp_events, level_completions, level_embeddings, pipeline_events, content_reviews, assistant_state, kata_progress, kata_debug_attempts cascade")
+        conn.execute("truncate pm_drill_attempts")
+        conn.execute("update learner_paths set active = (track <> 'management')")  # both offered paths on, as after migration 30
         conn.execute("update learner_progress set current_level = 1, placement_taken_at = null")
         conn.execute("update sources set track = 'ai'")
         conn.execute("update skills set level = 20, embedding = null")
