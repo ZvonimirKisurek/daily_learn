@@ -40,7 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             {/* usePathname() is request-time data on dynamic routes (/read/[taskId]) so it must stream behind Suspense */}
             <Suspense fallback={<div className="h-8 w-40" aria-hidden />}><NavLinks /></Suspense>
             {/* Log out of THIS browser (the login is otherwise remembered for a year). A POST form, so a link can't log you out. */}
-            <form method="post" action="/api/auth/logout" className="ml-auto shrink-0">
+            <form method="post" action="/auth/logout" className="ml-auto shrink-0">
               <button type="submit" title="Log out" aria-label="Log out"
                 className="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
                 <LogOut className="size-4" aria-hidden />

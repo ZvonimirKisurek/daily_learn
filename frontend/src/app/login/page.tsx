@@ -11,7 +11,7 @@ const ERRORS: Record<string, string> = {
   locked: "Too many wrong tries. Wait 15 minutes and try again.",
 };
 
-/** Log in once: the browser then stays logged in (see lib/session.ts). The form posts to /api/auth/login. */
+/** Log in once: the browser then stays logged in (see lib/session.ts). The form posts to /auth/login. */
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default function LoginPage({ searchParams }: { searchParams: SearchParams }) {
@@ -34,7 +34,7 @@ async function LoginForm({ searchParams }: { searchParams: SearchParams }) {
   const next = safeNext(one(sp.next));
   const out = one(sp.out) === "1";
   return (
-    <form method="post" action="/api/auth/login" className="space-y-4">
+    <form method="post" action="/auth/login" className="space-y-4">
       {error && <p role="alert" className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
       {out && !error && <p className="rounded-md bg-white/[0.04] px-3 py-2 text-sm text-muted-foreground">You are logged out on this device.</p>}
       <input type="hidden" name="next" value={next} />

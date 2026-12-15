@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { SESSION_COOKIE, authConfig, cookieOptions, createSessionToken, safeEqual, safeNext, seeOther } from "@/lib/session";
 
 /**
- * POST /api/auth/login (the /login form). Checks the password once and sets the long-lived session cookie.
+ * POST /auth/login (the /login form). Checks the password once and sets the long-lived session cookie.
  * Brute force: every wrong attempt waits 1 s, and an IP with 10 wrong attempts in 15 minutes is locked out until the
  * window passes. (In-memory: one frontend container, so that is enough.)
  */

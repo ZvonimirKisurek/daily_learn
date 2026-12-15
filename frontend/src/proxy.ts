@@ -13,7 +13,7 @@ import { RENEW_BELOW_DAYS, SESSION_COOKIE, authConfig, cookieOptions, createSess
  * renewed automatically while you use the site. "Log out" in the menu clears it. An `Authorization: Basic` header
  * with the same user/password is still accepted, so scripts and `curl -u` keep working. Always serve over HTTPS.
  */
-const PUBLIC = ["/login", "/api/auth/login", "/api/auth/logout"];
+const PUBLIC = ["/login", "/auth/login", "/auth/logout"];
 
 export async function proxy(request: NextRequest) {
   const cfg = authConfig();
