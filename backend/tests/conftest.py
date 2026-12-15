@@ -1,6 +1,7 @@
 """Integration fixtures: a throwaway embedded Postgres 16 + pgvector with the real migrations applied.
 Skipped automatically if `pixeltable-pgserver` is not installed (it is in the dev extras)."""
 import os
+import time
 from pathlib import Path
 
 import psycopg
@@ -16,33 +17,39 @@ os.environ.setdefault("LEARNER_MEMO", "false")  # legacy tests cover the essay p
 MIGRATIONS = sorted((Path(__file__).parents[2] / "supabase" / "migrations").glob("*.sql"))
 
 
-def _start_and_migrate(pgserver, pgdata):
-    server = pgserver.get_server(pgdata, cleanup_mode="stop")
-    uri = server.get_uri()
-    with psycopg.connect(uri, autocommit=True) as conn:
-        for m in MIGRATIONS:
-            conn.execute(m.read_text())
-    return server, uri
+def _diagnose(pgdata) -> str:
+    """What the CI log needs to explain a dead server: the postmaster's own log (after a pause, so its crash report has
+    been written) and the runner's CPU, since pgvector's compiled code depends on CPU features."""
+    time.sleep(3)
+    log = pgdata / "log"
+    out = log.read_text()[-4000:] if log.exists() else "(no log file)"
+    try:
+        info = Path("/proc/cpuinfo").read_text().split("\n\n")[0].splitlines()
+        model = next((ln for ln in info if ln.startswith("model name")), "model name: ?")
+        flags = next((ln for ln in info if ln.startswith("flags")), "").split()
+        out += f"\nCPU {model.split(':', 1)[1].strip()}; avx2={'avx2' in flags} avx512f={'avx512f' in flags}"
+    except OSError:
+        pass
+    return out
 
 
 @pytest.fixture(scope="session")
 def pg_uri(tmp_path_factory):
-    """The embedded server occasionally dies on the GitHub runner while the FIRST migration runs ("server closed the
-    connection unexpectedly"; seen on main on 2026-12-11, 12-14 and 12-15, independent of the schema). When that
-    happens, print the server's log so the cause is visible in CI, and start once more on a fresh data directory."""
+    """On the GitHub runner the embedded server sometimes drops the connection while the FIRST migration runs ("server
+    closed the connection unexpectedly"; main on 2026-12-11, 12-14 and 12-15, independent of the schema) and then
+    refuses to stop; a fresh data directory on the same runner fails the same way. Print the server log and the CPU
+    so the cause can be pinned down."""
     pgserver = pytest.importorskip("pixeltable_pgserver")
     pgdata = tmp_path_factory.mktemp("pgdata")
+    server = pgserver.get_server(pgdata, cleanup_mode="stop")
+    uri = server.get_uri()
     try:
-        server, uri = _start_and_migrate(pgserver, pgdata)
+        with psycopg.connect(uri, autocommit=True) as conn:
+            for m in MIGRATIONS:
+                conn.execute(m.read_text())
     except psycopg.OperationalError as exc:
-        log = pgdata / "log"
-        print(f"\nembedded Postgres failed during migrations ({exc}); server log:\n"
-              + (log.read_text()[-4000:] if log.exists() else "(no log file)"))
-        try:
-            pgserver.get_server(pgdata, cleanup_mode="stop").cleanup()
-        except Exception as stop_exc:  # noqa: BLE001 - the crashed server may already be gone
-            print(f"cleanup of the crashed server failed: {stop_exc}")
-        server, uri = _start_and_migrate(pgserver, tmp_path_factory.mktemp("pgdata_retry"))
+        print(f"\nembedded Postgres failed while applying {m.name} ({exc}); diagnosis:\n{_diagnose(pgdata)}")
+        raise
     yield uri
     server.cleanup()
 
