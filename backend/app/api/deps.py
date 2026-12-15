@@ -92,6 +92,10 @@ def _enqueue_inline(task_name: str, **kwargs) -> None:
     def run() -> None:
         if not _inline_lock.acquire(blocking=False):
             log.info("inline job already running; ignoring %s", task_name)
+            if kwargs.get("run_id"):  # don't leave the dashboard waiting on a run that will never start
+                from app.bitcoin.predictor import _mark_run
+
+                _mark_run(kwargs["run_id"], status="failed", error="Another background job was already running. Try again in a minute.")
             return
         try:
             if task_name == "app.tasks.generate_daily_briefing":
@@ -102,6 +106,12 @@ def _enqueue_inline(task_name: str, **kwargs) -> None:
                 job = partial(generate_daily_briefing, track=kwargs["track"]) if kwargs.get("track") else generate_daily_briefing
             elif task_name == "app.tasks.generate_weekly_theme":
                 from app.curriculum.generators import generate_weekly_theme as job
+            elif task_name == "app.tasks.generate_bitcoin_daily_insight":
+                from functools import partial
+
+                from app.bitcoin.predictor import generate_prediction
+
+                job = partial(generate_prediction, trigger=kwargs.get("trigger", "manual"), run_id=kwargs.get("run_id"))
             else:
                 raise ValueError(f"unknown task {task_name}")
             job()

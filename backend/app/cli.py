@@ -42,8 +42,29 @@ def _regenerate_lessons(args) -> int:
     return 1 if r["failed"] else 0
 
 
-def _audit(args) -> int:
+def _updown(args) -> int:
+    import json
+
+    from app import assistant, polymarket as pm
+    from app.updown import daily, live, model
+
     s = get_settings()
+    if args.cmd == "updown-live":
+        if args.once:
+            with pm.client(s) as http:
+                print(json.dumps(live.Live(s, http).tick(), indent=2, default=str))
+            return 0
+        live.run_forever(s)
+        return 0
+    if args.cmd == "updown-backfill":
+        print(live.backfill(s, hours=args.days * 24))
+        return 0
+    if args.cmd == "updown-train":
+        r = model.train(s)
+        print(json.dumps(r, indent=2, default=str))
+        if r.get("status") == "trained":
+            print("\n" + model.describe(r))
+        return 0
     if args.cmd == "audit-inventory":
         from app.curriculum import audit
         rows = audit.inventory()
@@ -68,7 +89,79 @@ def _audit(args) -> int:
                         + "".join(f"- [ ] {c}\n" for c in it["checklist"]) + "\nverdict: approve / fix / reject   minutes:   notes:\n\n")
         print(f"{len(q)} item(s) written to {args.out} (or review them in the app at /audit)")
         return 0
-    return 2
+    if args.cmd == "updown-audit":
+        from app.updown import verify
+        with pm.client(s) as http:
+            r = verify.audit(http, days=args.days)
+        print(verify.audit_text(r))
+        return 1 if r["disagreements"] else 0
+    if args.cmd == "updown-agents":
+        from app.updown import agents
+        ch = model.champion()
+        r = agents.report(args.days)
+        print(agents.report_text(r, ch["metrics"].get("profiles") if ch else None))
+        if args.json:
+            print(json.dumps(r, indent=2, default=str))
+        return 0
+    if args.cmd == "updown-research":
+        from app.updown import edge
+        r = edge.research(s, days=args.days, save=args.save)
+        print(edge.report_text(r))
+        if args.json:
+            print(json.dumps(r, indent=2, default=str))
+        return 0
+    if args.cmd == "updown-daily":
+        with pm.client(s) as http:
+            print(daily.text(s, daily.refresh(s, http)))
+        return 0
+    bot = assistant.from_settings(s)
+    if not bot or not s.telegram_chat_id:
+        print("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env first (the bot tells you the chat id when you message it).")
+        return 1
+    bot.notify(args.text)
+    print("sent")
+    return 0
+
+
+def _gold(args) -> int:
+    import json
+
+    import httpx
+
+    from app.gold import calendar as cal
+    from app.gold import data as gd
+    from app.gold import live, research
+
+    s = get_settings()
+    if args.cmd == "gold-backfill":
+        with httpx.Client(timeout=30) as http:
+            print("calendar:", cal.sync(http, s.fred_api_key))
+            print("macro:", gd.sync_macro(http))
+            print("bars:", gd.backfill(http, days=args.days))
+        return 0
+    if args.cmd == "gold-research":
+        r = research.run(months=args.months, save=args.save, with_ml=not args.no_ml)
+        print(research.report_text(r))
+        if args.json:
+            print(json.dumps(research._jsonable(r), indent=2, default=str))
+        return 0
+    if args.cmd == "gold-history":
+        from app.gold import history
+        with httpx.Client(timeout=60) as http:
+            r = history.run(http, do_backfill=args.backfill)
+        print(history.report_text(r))
+        if args.json:
+            print(json.dumps(research._jsonable(r), indent=2, default=str))
+        return 0
+    if args.cmd == "gold-live":
+        if args.once:
+            with httpx.Client(timeout=15) as http:
+                print(json.dumps(live.Live(s, http).tick(), indent=2, default=str))
+            return 0
+        live.run_forever(s)
+        return 0
+    print(live.report_text(live.report(args.days)))
+    return 0
 
 
 def _dry_run(only: list[str] | None, track: str | None = None) -> int:
@@ -141,17 +234,51 @@ def main() -> int:
     rg.add_argument("--backup", default="/tmp/lessons_backup.json", help="where the old lessons (tasks, submissions, notes) are saved first")
     rg.add_argument("--yes", action="store_true", help="required: confirm replacing the lessons in that range")
     rg.add_argument("--track", choices=("ai", "pm"), default="ai", help="which learning track's lessons")
+    btc = sub.add_parser("bitcoin", help="Phase 11: fetch BTC price + news and generate the AI forecast")
+    btc.add_argument("--ingest-only", action="store_true", help="fetch price + news only; no LLM call")
+    btc.add_argument("--dry-run", action="store_true", help="fetch data and print the exact prompt; no LLM call, nothing stored")
+    ud = sub.add_parser("updown-live", help="the always-on 5m/15m Up/Down loop + Telegram assistant + morning plan (its own container)")
+    ud.add_argument("--once", action="store_true", help="one tick, printed, then exit (a quick check)")
+    bf = sub.add_parser("updown-backfill", help="download finished 5m/15m windows (result + minute prices) for training")
+    bf.add_argument("--days", type=float, default=7, help="how far back (default 7 days, ~10 minutes to download)")
+    sub.add_parser("updown-train", help="train the 5m/15m model now and print its validation report")
     sub.add_parser("audit-inventory", help="content audit: lessons, quiz items, rubrics and review status per level")
     ap = sub.add_parser("audit-prescreen", help="content audit R0: independent solver passes on quizzes + rubric structure checks")
     ap.add_argument("--limit", type=int, default=20, help="lessons to pre-screen this run (default 20)")
     aq = sub.add_parser("audit-queue", help="content audit: write the sampled human review queue to a markdown file")
     aq.add_argument("--out", default="audit_queue.md")
     aq.add_argument("--seed", type=int, default=0)
+    au = sub.add_parser("updown-audit", help="re-check every settled shadow trade against Polymarket's official result + Coinbase")
+    au.add_argument("--days", type=float, default=7, help="how far back (default 7 days)")
+    ag = sub.add_parser("updown-agents", help="the three shadow agents (pessimistic / realistic / optimistic) side by side")
+    ag.add_argument("--days", type=float, default=7, help="how far back (default 7 days)")
+    ag.add_argument("--json", action="store_true", help="also print every bucket as JSON")
+    rs = sub.add_parser("updown-research", help="look for an edge over the market on live real-ask rows only (walk-forward, selective bets)")
+    rs.add_argument("--days", type=float, default=30, help="how far back (default 30 days)")
+    rs.add_argument("--save", action="store_true", help="also save the best residual model for the shadow agent 'edge'")
+    rs.add_argument("--json", action="store_true", help="also print the full report as JSON")
+    sub.add_parser("updown-daily", help="print today's daily plan (the morning message) without sending it")
+    gb = sub.add_parser("gold-backfill", help="gold: download minute bid/ask history (Dukascopy), release calendar, FRED macro")
+    gb.add_argument("--days", type=int, default=1100, help="how far back (default 1100 days, ~3 years; skips stored days)")
+    gr_ = sub.add_parser("gold-research", help="gold: walk-forward study of the intraday rules after real costs (out of sample only)")
+    gr_.add_argument("--months", type=int, default=24, help="test months (default 24; 12 more before them are used to choose)")
+    gr_.add_argument("--save", action="store_true", help="save the report and the rules the shadow book should trade")
+    gr_.add_argument("--no-ml", action="store_true", help="skip the logistic model (faster)")
+    gr_.add_argument("--json", action="store_true")
+    gh = sub.add_parser("gold-history", help="gold: 20 years of daily candles, trend rules through bull and bear markets (out of sample)")
+    gh.add_argument("--backfill", action="store_true", help="first download the yearly daily candles from Dukascopy (2003 on)")
+    gh.add_argument("--json", action="store_true")
+    gl = sub.add_parser("gold-live", help="gold: the shadow book on Gate XAU_USDT quotes (PAPER ONLY; its own container)")
+    gl.add_argument("--once", action="store_true", help="one tick, printed, then exit")
+    gt = sub.add_parser("gold-trades", help="gold: the three shadow agents' paper results per rule (same as /gold in Telegram)")
+    gt.add_argument("--days", type=float, default=30)
+    tg = sub.add_parser("telegram-test", help="send a test message to your Telegram chat")
+    tg.add_argument("--text", default="Test from MLE-Sprint: the assistant can reach you.")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     from app.logsafe import install as _hide_secrets
 
-    _hide_secrets()  # the Telegram bot token (lesson-failure alerts) travels in request URLs, which the HTTP client logs
+    _hide_secrets()  # the Telegram bot token travels in request URLs, which the HTTP client logs
 
     if args.cmd == "sync-sources":
         from app.ingestion import repository
@@ -190,6 +317,39 @@ def main() -> int:
             conn.execute("delete from exams")
             conn.execute("update learner_progress set current_level = 1, placement_taken_at = null, updated_at = now()")
         print(f"{n} skills reset to 0; {h} history rows deleted; learning path restarted at level 1")
+        return 0
+    if args.cmd == "bitcoin":
+        from app.bitcoin import ingest
+
+        if args.dry_run:
+            from app.bitcoin import technicals
+            from app.curriculum.prompts import BITCOIN_PREDICTION_SYSTEM, build_bitcoin_prompt
+
+            s = get_settings()
+            price, src = ingest.fetch_spot_price(s)
+            hist = ingest.fetch_daily_ohlc(s.bitcoin_history_days, s)
+            rows, errors = ingest.asyncio.run(ingest._fetch_all(ingest.load_sources(s), s))
+            rows.sort(key=lambda r: (not r["btc_relevant"], -r["published_at"].timestamp()))
+            news = [{**r, "ref": f"N{i}"} for i, r in enumerate(rows[: s.bitcoin_prompt_news], 1)]
+            print(f"# price {price:,.2f} from {src}; {len(hist)} daily candles; {len(rows)} headlines; failed sources: {errors or 'none'}\n")
+            print(BITCOIN_PREDICTION_SYSTEM, "\n\n----- user -----\n")
+            try:
+                from app.bitcoin.accuracy import get_past_accuracy
+
+                track = get_past_accuracy({c.day: c.close for c in hist}, window_days=s.bitcoin_accuracy_window_days,
+                                          tolerance_hours=s.bitcoin_accuracy_tolerance_hours)
+            except Exception as exc:  # noqa: BLE001 - a dry run must work without a database
+                print(f"# track record unavailable: {exc.__class__.__name__}")
+                track = None
+            print(build_bitcoin_prompt(technicals.compute(hist, price).as_dict(), technicals.candles_with_spot(hist, price)[-30:], news,
+                                       accuracy=track, band_sigmas=s.bitcoin_band_sigmas))
+            return 0
+        if args.ingest_only:
+            print(ingest.ingest_price(), ingest.ingest_news(), sep="\n")
+            return 0
+        from app.bitcoin.predictor import generate_prediction
+
+        print(generate_prediction(trigger="cli"))
         return 0
     if args.cmd == "prune":
         from app.maintenance import prune
@@ -234,8 +394,10 @@ def main() -> int:
         return 0
     if args.cmd == "regenerate-lessons":
         return _regenerate_lessons(args)
-    if args.cmd.startswith("audit-"):
-        return _audit(args)
+    if args.cmd.startswith("gold-"):
+        return _gold(args)
+    if args.cmd.startswith(("updown-", "audit-")) or args.cmd == "telegram-test":
+        return _updown(args)
     if args.cmd in ("generate-weekly", "generate-daily"):
         import json
         from datetime import date

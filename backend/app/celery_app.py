@@ -44,5 +44,14 @@ app.conf.update(
         "daily-briefing-retry-2": {"task": "app.tasks.generate_daily_briefing", "schedule": crontab(minute=30, hour=10, day_of_week="mon-fri")},
         "daily-pm-retry-2": {"task": "app.tasks.generate_daily_briefing", "schedule": crontab(minute=40, hour=10, day_of_week="mon-fri"),
                              "kwargs": {"track": "pm"}},
+        # Phase 11: BTC price + news + AI forecast at 09:00 in `timezone` above (the TIMEZONE env var, default UTC).
+        # The 06:00 general ingestion has finished by then; the Bitcoin task fetches its own feeds anyway.
+        # The price at every full hour, so yesterday's bet advice can be scored against the price at settlement.
+        "bitcoin-hourly-price": {"task": "app.tasks.record_bitcoin_price", "schedule": crontab(minute=0)},
+        # The short-term model keeps learning: new windows resolve every 5 minutes, so retrain every 3 hours.
+        "updown-train": {"task": "app.tasks.updown_train", "schedule": crontab(minute=25, hour="*/3")},
+        # Gold: yesterday's bars + calendar + macro at 05:40 UTC; the walk-forward study re-runs on Sundays.
+        "gold-daily": {"task": "app.tasks.gold_daily", "schedule": crontab(minute=40, hour=5)},
+        "bitcoin-daily-insight": {"task": "app.tasks.generate_bitcoin_daily_insight", "schedule": crontab(minute=0, hour=9)},
     },
 )
