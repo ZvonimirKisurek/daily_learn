@@ -18,7 +18,7 @@ export default function ReviewPage() {
         <p className="mt-3 max-w-2xl text-muted-foreground">
           Questions from your chapters, primary sources and weekly teach-back, scheduled at growing intervals. Retrieving an answer from
           memory is what builds durable knowledge; rereading only feels like it does. Each card is a quick question that changes every time you see it: pick one,
-          true/false, select all that apply, match the pairs, or write the answer. Missed cards are reshuffled back into the round. Rounds of 15; overdue cards lock new work until they are answered.
+          true/false, select all that apply, match the pairs, or write the answer. Missed cards are reshuffled back into the round. Five cards a day; new work locks only if more than 50 overdue cards pile up.
         </p>
       </header>
       <Suspense fallback={<Skeleton className="h-96 rounded-2xl" />}><Session /></Suspense>
@@ -27,7 +27,7 @@ export default function ReviewPage() {
 }
 
 async function Session() {
-  const [[cards, err], [mastery]] = await Promise.all([attempt(getReviews(15)), attempt(getMastery())]);
+  const [[cards, err], [mastery]] = await Promise.all([attempt(getReviews(5)), attempt(getMastery())]);
   if (!cards) return <ApiProblem error={err} />;
   return (
     <>

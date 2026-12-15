@@ -74,8 +74,9 @@ async def catchup(conn: Conn, cfg: Cfg):
 # ------------------------------------------------------------------------------------------------ reviews
 @router.get("/reviews", response_model=list[ReviewCardOut])
 async def reviews_due(conn: Conn, cfg: Cfg, limit: Annotated[int | None, Query(ge=1, le=100)] = None):
-    """Cards due today or earlier, oldest first. The reference text is NOT included: answer first, then compare."""
-    return await mq.due_cards(conn, _today(cfg), limit or cfg.review_batch_limit)
+    """Cards due today or earlier, oldest first, at most REVIEW_DAILY_LIMIT different cards a day. The reference text is
+    NOT included: answer first, then compare."""
+    return await mq.due_cards(conn, _today(cfg), limit or cfg.review_batch_limit, cfg.review_daily_limit)
 
 
 @router.get("/reviews/{card_id}/reference", response_model=ReviewReferenceOut)
@@ -166,7 +167,8 @@ async def review_quiz_answer(card_id: UUID, body: ReviewQuizAnswerIn, pool: Pool
     correct, grade = quizmod.passed(item["kind"], score), quizmod.grade_for(item["kind"], score)
     async with pool.connection() as conn:
         out = await mq.grade_card(conn, card_id, grade, f"[quiz {item['kind']}] {logged}",
-                                  {"quiz": item, "choices": body.choices, "text": body.text, "score": score, "correct": correct}, _today(cfg))
+                                  {"quiz": item, "choices": body.choices, "text": body.text, "score": score, "correct": correct}, _today(cfg),
+                                  cfg.review_daily_limit)
     return {"correct": correct, "answers": answers, "accepted": item["accepted"], "explanation": item["explanation"],
             "feedback": feedback, "grade": grade, "next_due": out["next_due"], "remaining_due": out["remaining_due"]}
 
@@ -182,7 +184,7 @@ async def review_grade(card_id: UUID, body: GradeIn, conn: Conn, cfg: Cfg):
     verdict = (body.feedback or {}).get("verdict")
     if verdict in ("correct", "partial", "incorrect") and body.grade > srs.grade_from_verdict(verdict) + 1:
         raise HTTPException(422, f"the check judged this answer '{verdict}'; that grade is too generous")
-    out = await mq.grade_card(conn, card_id, body.grade, body.answer, body.feedback, _today(cfg))
+    out = await mq.grade_card(conn, card_id, body.grade, body.answer, body.feedback, _today(cfg), cfg.review_daily_limit)
     if out is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "card not found")
     return out

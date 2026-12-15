@@ -9,6 +9,8 @@ import pytest
 # Lessons are not generated on weekends by default (settings.weekend_lessons). The suite builds lessons for "today", so it
 # must not depend on the day it runs: switch the rule off here; the tests of the rule itself pass weekend_lessons=False.
 os.environ.setdefault("WEEKEND_LESSONS", "true")
+os.environ.setdefault("REVIEW_DAILY_LIMIT", "0")  # most tests predate the daily cap; test_review_cap.py covers it
+os.environ.setdefault("REVIEW_BACKLOG_LIMIT", "0")  # ...and the old "any overdue card locks" gate
 os.environ.setdefault("LEARNER_MEMO", "false")  # legacy tests cover the essay path; test_memo.py covers the memo
 
 MIGRATIONS = sorted((Path(__file__).parents[2] / "supabase" / "migrations").glob("*.sql"))
