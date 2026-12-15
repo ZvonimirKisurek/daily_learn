@@ -2,12 +2,12 @@
 
 import { refresh } from "next/cache";
 import {
-  adviseBitcoinBet, answerMath, answerPmDrill, setPath, postAuditReview, ApiError, checkBitcoinBet, answerReviewQuiz, checkReview, completeTask, getReviewQuiz, getReviewReference, getTask, gradeReview, pulseBitcoin,
-  putRetro, debugKata, revealKata, submitKata, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
+  answerMath, answerPmDrill, setPath, postAuditReview, ApiError, answerReviewQuiz, checkReview, completeTask, getReviewQuiz, getReviewReference, getTask, gradeReview,
+  putRetro, debugKata, revealKata, submitKata, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, LearningPath, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult,
+  AuditReviewInput, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, LearningPath, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -131,65 +131,6 @@ export async function loadNotebookAction(taskId: string): Promise<ActionResult<{
   try {
     const d = await getTask(taskId);
     return { ok: true, data: { title: d.reading?.chapter_title ?? d.hands_on?.title ?? "Notes", notes: d.notes } };
-  } catch (e) {
-    return { ok: false, error: message(e) };
-  }
-}
-
-/**
- * Bitcoin dashboard "Refresh": enqueue a new forecast. Like the briefing, the work (feeds + LLM, 15-60 s) runs in the
- * worker; the client then polls with router.refresh() until a newer prediction id appears. `queued: false` means the
- * backend's cooldown declined (a forecast was just made) - we refresh so the page shows the latest data anyway.
- */
-export async function generateBitcoinAction(): Promise<ActionResult<{ queued: boolean; reason: string | null; runId: string | null }>> {
-  try {
-    const r = await queueBitcoin();
-    refresh(); // re-render with the new run's status (queued) or, on a cooldown refusal, the latest data
-    return { ok: true, data: { queued: r.queued, reason: r.reason, runId: r.run_id } };
-  } catch (e) {
-    return { ok: false, error: message(e) };
-  }
-}
-
-const price01 = (v: unknown): v is number => typeof v === "number" && v > 0 && v < 1;
-
-/** Bet advisor check-in: report the balance and the site's two payouts; get the side and the stake, or when to ask again. */
-export async function adviseBetAction(input: BetInput): Promise<ActionResult<BetAdvice>> {
-  const { balance, up_x, down_x, strike, min_bet, hours_to_settle, reset } = input;
-  const quote = (v: unknown): v is number => typeof v === "number" && v > 1 && v <= 1000;
-  if (!(typeof balance === "number" && balance >= 0 && balance <= 1e9)) return { ok: false, error: "Enter your balance in dollars." };
-  if (!quote(up_x) || !quote(down_x)) return { ok: false, error: "Enter both payouts as the site shows them, for example 1.02 and 8.31 (each above 1)." };
-  if (min_bet !== undefined && !(typeof min_bet === "number" && min_bet > 0)) return { ok: false, error: "The smallest bet must be a positive amount." };
-  if (strike !== undefined && !(typeof strike === "number" && strike > 0)) return { ok: false, error: "The target price must be a positive number (or leave it empty)." };
-  if (hours_to_settle !== undefined && !(hours_to_settle > 0 && hours_to_settle <= 72)) return { ok: false, error: "Hours to settlement must be between 0 and 72." };
-  try {
-    const data = await adviseBitcoinBet({ balance, up_x, down_x, strike, min_bet, hours_to_settle, reset: reset === true });
-    refresh();
-    return { ok: true, data };
-  } catch (e) {
-    return { ok: false, error: message(e) };
-  }
-}
-
-export async function checkBetAction(sellPrice: number, paidPrice?: number): Promise<ActionResult<BetCheck>> {
-  if (!price01(sellPrice)) return { ok: false, error: "The sell price must be between 0.01 and 0.99 (or 1-99 cents)." };
-  if (paidPrice !== undefined && !price01(paidPrice)) return { ok: false, error: "The price you paid must be between 0.01 and 0.99 (or 1-99 cents)." };
-  try {
-    return { ok: true, data: await checkBitcoinBet(sellPrice, paidPrice) };
-  } catch (e) {
-    return { ok: false, error: message(e) };
-  }
-}
-
-/**
- * Live mode heartbeat, sent by the Bitcoin page only while its tab is visible. The API refreshes price and news and may
- * start a forecast; we re-render the page only when something actually changed.
- */
-export async function bitcoinPulseAction(): Promise<ActionResult<BitcoinPulse>> {
-  try {
-    const data = await pulseBitcoin();
-    if (data.price_updated || data.news_added > 0 || data.forecast === "started") refresh();
-    return { ok: true, data };
   } catch (e) {
     return { ok: false, error: message(e) };
   }

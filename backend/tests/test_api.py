@@ -10,8 +10,6 @@ import pytest
 from app.config import Settings, get_settings
 from app.curriculum import generators, summaries
 from app.curriculum.schemas import SummaryBatch
-from app.ingestion import repository as irepo
-from app.ingestion.models import RawItem
 from app.api.deps import get_llm
 from app.main import create_app
 from tests.factories import unit_vec
@@ -250,68 +248,13 @@ async def test_simultaneous_passing_submissions_award_the_skill_once(client, db)
         assert conn.execute("select count(*) from skill_history").fetchone()[0] == 1
 
 
-# --------------------------------------------------------------------------------------------- feed
+# --------------------------------------------------------------------------------------------- seeding
 def with_skill_embeddings(db):
     from app.db import get_pool  # the app's pool sets search_path + registers the vector type
 
     with get_pool().connection() as conn:
         for r in conn.execute("select slug from skills").fetchall():
             conn.execute("update skills set embedding=%s where slug=%s", (unit_vec(rng), r["slug"]))
-
-
-async def test_feed_keyset_pagination_walks_every_article_once(client, db):
-    seed_articles(24)
-    seen, cursor = [], None
-    for _ in range(10):
-        r = (await client.get("/api/feed", params={"limit": 5, **({"cursor": cursor} if cursor else {})})).json()
-        seen += [i["id"] for i in r["items"]]
-        cursor = r["next_cursor"]
-        if not cursor:
-            break
-    assert len(seen) == 24 == len(set(seen))
-    assert r["items"][-1]["skill_match"] is None  # no skill embeddings yet -> no match, still served
-
-
-async def test_feed_hides_duplicates_and_reports_also_covered_by(client, db):
-    vecs = seed_articles(4, per_source=2)
-    states = irepo.load_source_states()
-    with psycopg.connect(db) as conn:
-        canon = str(conn.execute("select id from articles where url_hash='hash0'").fetchone()[0])
-    dup = RawItem(title="Same story elsewhere", url="https://other.test/x", published_at=datetime.now(timezone.utc))
-    irepo.insert_article(states["s1"].id, dup, dup.url, "dup1", vecs[0].tolist(), canon, 0.97)
-    items = (await client.get("/api/feed")).json()["items"]
-    assert len(items) == 4 and "Same story elsewhere" not in [i["title"] for i in items]
-    assert next(i for i in items if i["id"] == canon)["also_covered_by"] == ["Source 1"]
-
-
-async def test_feed_category_skill_and_relevance_sort(client, db):
-    seed_articles(24)
-    with_skill_embeddings(db)
-    all_items = (await client.get("/api/feed", params={"limit": 50})).json()["items"]
-    assert all(i["skill_match"] and i["skill_match"]["strength"] in ("strong", "moderate", "weak") for i in all_items)
-    assert (await client.get("/api/feed", params={"category": "research"})).json()["items"] == []
-    assert len((await client.get("/api/feed", params={"category": "engineering_blog", "limit": 50})).json()["items"]) == 24
-    slug = all_items[0]["skill_match"]["skill_slug"]
-    only = (await client.get("/api/feed", params={"skill": slug, "limit": 50})).json()["items"]
-    assert only and all(i["skill_match"]["skill_slug"] == slug for i in only)
-    rel = []
-    cursor = None
-    while True:
-        r = (await client.get("/api/feed", params={"sort": "relevance", "limit": 7, **({"cursor": cursor} if cursor else {})})).json()
-        rel += [i["relevance"] for i in r["items"]]
-        cursor = r["next_cursor"]
-        if not cursor:
-            break
-    assert len(rel) == 24 and rel == sorted(rel, reverse=True)
-
-
-async def test_feed_validation(client):
-    assert (await client.get("/api/feed", params={"limit": 500})).status_code == 422
-    assert (await client.get("/api/feed", params={"category": "memes"})).status_code == 422
-    assert (await client.get("/api/feed", params={"cursor": "garbage"})).status_code == 400
-    ok = (await client.get("/api/feed", params={"sort": "relevance"}))
-    assert ok.status_code == 200  # empty db is a valid, empty page
-    assert ok.json() == {"items": [], "next_cursor": None, "for_level": None}
 
 
 # --------------------------------------------------------------------------------------------- ops / security
@@ -336,7 +279,7 @@ async def test_generate_endpoint_queues_only_when_needed(client, db):
     calls = []
     client.app.dependency_overrides[get_enqueue] = lambda: calls.append
     r = await client.post("/api/briefing/generate")
-    assert r.status_code == 202 and r.json() == {"queued": True, "reason": None, "run_id": None} and calls == ["app.tasks.generate_daily_briefing"]
+    assert r.status_code == 202 and r.json() == {"queued": True, "reason": None} and calls == ["app.tasks.generate_daily_briefing"]
 
     def broken(name):
         raise ConnectionError("redis down")
@@ -357,14 +300,15 @@ class FakeSummaryLLM:
         return output_model.model_validate({"summaries": [{"id": i, "summary": f"Summary for {i}."} for i in sorted(grounding.article_ids)]}, context=grounding)
 
 
-async def test_summaries_fill_ai_summary_and_feed_serves_it(client, db):
+def test_summaries_fill_ai_summary(db):
     seed_articles(12)
     s = Settings(summary_batch_size=5)
     out = summaries.summarize_pending(llm=FakeSummaryLLM(), settings=s)
     assert out == {"summarized": 12, "failed": 0, "pending_seen": 12}
     assert summaries.summarize_pending(llm=FakeSummaryLLM(), settings=s)["pending_seen"] == 0  # idempotent
-    items = (await client.get("/api/feed", params={"limit": 50})).json()["items"]
-    assert all(i["ai_summary"] and i["ai_summary"].startswith("Summary for S") for i in items)
+    with psycopg.connect(db) as conn:
+        rows = conn.execute("select ai_summary from articles where duplicate_of is null").fetchall()
+    assert len(rows) == 12 and all(r[0] and r[0].startswith("Summary for S") for r in rows)
 
 
 def test_summary_schema_requires_exact_coverage():
@@ -543,15 +487,6 @@ async def test_placement_skips_only_the_tiers_you_know_and_never_moves_you_down(
     assert low["placement"]["start_level"] == 1 and low["new_level"] == 10
 
 
-async def test_feed_for_you_ranks_against_the_current_level(client, db):
-    seed_articles(8)
-    with_skill_embeddings(db)
-    r = (await client.get("/api/feed", params={"sort": "for_you"})).json()
-    assert r["for_level"] == {"index": 1, "title": "What is AI?", "tier_name": "Foundational I", "skill": "ai-foundations"}
-    rel = [i["relevance"] for i in r["items"]]
-    assert rel == sorted(rel, reverse=True) and len(rel) == 8
-
-
 async def test_regenerating_a_week_gives_consecutive_topics_backs_up_and_past_lessons_stay_doable(client, db, tmp_path):
     import json
     from datetime import timedelta
@@ -659,19 +594,6 @@ async def test_pm_exams_and_placement_are_separate_from_the_ai_track(client, db)
     key = answer_key(db, "select questions from exams where id = %s", lvl["id"])
     ok = (await client.post(f"/api/exams/{lvl['id']}/submit", json={"answers": key})).json()
     assert ok["passed"] and ok["new_level"] == 6 and ok["new_level_title"] == "Estimating honestly"
-
-
-async def test_feed_is_split_by_track(client, db):
-    seed_articles(8)
-    with_skill_embeddings(db)
-    with psycopg.connect(db, autocommit=True) as conn:
-        conn.execute("update sources set track = 'pm' where id in (select id from sources order by slug limit 1)")
-        n_mgmt = conn.execute("select count(*) from articles a join sources s on s.id = a.source_id where s.track = 'pm'").fetchone()[0]
-    ai = (await client.get("/api/feed", params={"limit": 50})).json()["items"]
-    mg = (await client.get("/api/feed", params={"limit": 50, "track": "pm", "sort": "for_you"})).json()
-    assert 0 < n_mgmt < 8 and len(mg["items"]) == n_mgmt and len(ai) == 8 - n_mgmt
-    assert mg["for_level"]["title"] == "What a project is" and {i["skill_match"]["skill_slug"][:3] for i in mg["items"]} == {"pm-"}
-    assert all(not i["skill_match"]["skill_slug"].startswith(("pm-", "mgmt-")) for i in ai)
 
 
 async def test_next_lesson_is_the_oldest_unfinished_one_then_today(client, db):

@@ -2,7 +2,6 @@
 import type { Track } from "./tracks";
 
 export type TaskKind = "reading" | "hands_on" | "insight";
-export type Category = "research" | "industry_news" | "engineering_blog" | "community" | "newsletter" | "researcher";
 
 export interface ArticleRef { article_uuid: string; ref_id?: string | null; title: string; url: string; source: string; category: string }
 
@@ -160,129 +159,6 @@ export interface ExamResult {
   results: (ChoiceResult & { question: string; options: string[] })[];
   previous_level: number; new_level: number; new_level_title: string; xp: number;
   placement: { known_tier: number; start_level: number; tiers: { tier: number; name: string; correct: number; total: number }[] } | null;
-}
-
-export interface SkillMatch { skill_slug: string; skill_name: string; similarity: number; strength: "strong" | "moderate" | "weak" }
-
-export interface FeedItem {
-  id: string; title: string; url: string; source_slug: string; source_name: string; category: Category;
-  published_at: string; summary: string | null; ai_summary: string | null; engagement: number | null;
-  skill_match: SkillMatch | null; relevance: number; also_covered_by: string[];
-}
-
-export interface FeedPage { items: FeedItem[]; next_cursor: string | null; for_level: { index: number; title: string; tier_name: string; skill: string } | null }
-export interface FeedQuery { track?: Track; category?: Category; skill?: string; sort?: "recent" | "relevance" | "for_you"; min_strength?: "moderate" | "strong"; cursor?: string; limit?: number }
-
-// ------------------------------------------------------------------------------------------------ Phase 11: Bitcoin
-export type BitcoinHorizonKey = "1d" | "3d" | "7d" | "14d";
-export interface BitcoinPrice { price_usd: number; source: string; fetched_at: string }
-export interface BitcoinNews {
-  id: string; source_name: string; title: string; url: string; summary: string; btc_relevant: boolean; published_at: string;
-}
-export interface BitcoinHorizon {
-  key: BitcoinHorizonKey; label: string; days: number; target_date: string; predicted_price: number;
-  /** Forecast vs the price at prediction time, in percent. */
-  change_pct: number;
-  /** Probability (0-100) that the forecast DIRECTION is right. 50 = coin flip. */
-  confidence: number;
-  /** Cites headlines as [N#] (resolve via cited_news) and indicators as [T]. */
-  reasoning: string;
-  one_sigma_usd: number | null;
-}
-export interface BitcoinTechnicals {
-  current_price: number; change_1d_pct: number | null; change_7d_pct: number | null; change_30d_pct: number | null;
-  sma_7: number | null; sma_30: number | null; price_vs_sma7_pct: number | null; price_vs_sma30_pct: number | null;
-  rsi_14: number | null; daily_sigma: number; annualised_vol_pct: number; high_30d: number | null; low_30d: number | null;
-  one_sigma_move: Record<BitcoinHorizonKey, number>; days_of_history: number;
-  macd: number | null; macd_signal: number | null; macd_hist: number | null; macd_hist_prev: number | null;
-  bb_upper: number | null; bb_middle: number | null; bb_lower: number | null; bb_percent_b: number | null;
-  bb_bandwidth_pct: number | null; bb_bandwidth_pctl: number | null;
-  atr_14: number | null; atr_pct: number | null; ohlc_real: boolean;
-}
-export interface BitcoinPrediction {
-  id: string; created_at: string; current_price: number; model: string; trigger: string;
-  sentiment_score: number; sentiment_summary: string; technical_summary: string;
-  horizons: BitcoinHorizon[];
-  technicals: Partial<BitcoinTechnicals>;
-  history: { date: string; close: number }[];
-  cited_news: { ref: string; title: string; url: string; source: string }[];
-}
-export interface BitcoinRun {
-  id: string; trigger: string; status: "queued" | "running" | "succeeded" | "failed"; error: string | null;
-  created_at: string; started_at: string | null; finished_at: string | null;
-  /** Queued for over 2 minutes: nothing is consuming the task queue. */
-  stalled: boolean;
-}
-export interface BitcoinLatest { run: BitcoinRun | null; price: BitcoinPrice | null; prediction: BitcoinPrediction | null; news: BitcoinNews[]; disclaimer: string }
-
-// ------------------------------------------------------------------------------------------------ Bitcoin bet advisor
-export type BetAction = "BUY_YES" | "BUY_NO" | "HOLD_CASH" | "HALT";
-export interface BetAdvice {
-  id: string; created_at: string; action: BetAction; reason: string; shares: number; cost: number;
-  /** `cost` is the stake in dollars; `multiplier` is the site's payout for the chosen side; `entry_price` = 1 / multiplier. */
-  entry_price: number | null; prob_win: number | null; multiplier?: number | null; long_shot?: boolean; expected_return?: number | null;
-  /** On a "no bet": the payout each side would need before it becomes a bet, and when to ask again. */
-  need_up_x?: number | null; need_down_x?: number | null; next_check?: { hours: number; at: string; label: string } | null;
-  record?: BetRecord; kelly_full: number | null; fraction: number;
-  take_profit: number | null; stop_loss: number | null; max_profit: number; expected_profit: number;
-  inputs: { balance: number; strike: number; up_x?: number; down_x?: number; min_bet?: number; hours_to_settle: number; settle_at: string };
-  /** p_market: the quotes as a probability of UP; p_used: that probability moved toward the model's by `trust`. */
-  market: { spot: number; spot_at: string; up_x?: number; down_x?: number; p_market?: number; margin?: number; p_used?: number; trust?: number };
-  model: {
-    forecast_at: string; forecast_age_hours: number; sigma_daily: number; stated_up_1d: number; shrink: number;
-    calibrated_up_1d: number; calibration_note: string; p_yes: number;
-  };
-  bankroll: { balance: number; active: number; vault: number; peak: number; swept: number; pnl: number | null };
-  warnings: string[];
-}
-/** What the advisor learned from settled days: how often the model beat the market, and the weight that earns it. */
-export interface BetRecord { n: number; model_closer: number; bets: number; wins: number; trust: number; note: string }
-export interface BetCheck {
-  action: "SELL" | "HOLD"; rule: "exit" | "take_profit" | "stop_loss" | "hold"; reason: string; side: "BUY_YES" | "BUY_NO";
-  sell_price: number; entry_price: number; prob_win_now: number; unrealized: number; shares: number; spot: number; strike: number; hours_left: number;
-}
-export interface BetOverview {
-  /** The last check-in re-evaluated at the current BTC price. */
-  live: { spot: number; p_yes: number; action: BetAction; changed: boolean; hours_left: number } | null;
-  state: { balance: number; active: number; vault: number; peak: number; updated_at: string } | null;
-  last: BetAdvice | null; open_position: boolean;
-  history: { id: string; created_at: string; balance: number; vault: number; pnl: number | null; action: BetAction; shares: number;
-             entry_price: number | null; cost: number; strike: number; is_reset: boolean }[];
-  record?: BetRecord | null;
-  defaults: { hours_to_settle: number; settle_at: string; settle_label: string; min_bet?: number };
-  params: { min_edge: number; kelly: number; max_fraction: number; vault_share: number; take_profit: number; stop_loss: number; min_trade: number; fee: number };
-  disclaimer: string;
-}
-export interface BitcoinPulse {
-  price_updated: boolean; news_added: number; forecast: "current" | "started" | "running" | "cooldown" | "busy" | "error";
-  reason: string | null; run_id: string | null;
-}
-export interface BetInput { balance: number; up_x: number; down_x: number; strike?: number; min_bet?: number; hours_to_settle?: number; reset?: boolean }
-
-// ------------------------------------------------------------------------------------------------ 5m / 15m Up/Down
-export interface UpDownWindow {
-  slug: string; minutes: number; label: string; start_at: string; end_at: string; price_to_beat: number | null; at: string;
-  btc: number; up_price: number; up_ask: number | null; down_ask: number | null; p_model: number | null;
-  /** Coinbase + the measured gap to Chainlink at the window start: comparable with price_to_beat. */
-  btc_index: number; basis: number | null;
-}
-export interface UpDownSignal {
-  id: number; created_at: string; slug: string; side: "up" | "down"; p_model: number; price: number; stake: number; proven: boolean;
-  outcome: "up" | "down" | null; minutes: number; detail: { label?: string };
-}
-export interface DailyPick {
-  date: string; error?: string; settle_at?: string; spot?: number; hours?: number; updated_at?: string;
-  forecast?: { stated_up_1d: number; calibrated_up_1d: number; note: string };
-  best?: { strike: number; side: "yes" | "no"; edge: number; cost: number; p_win: number; stake: number; multiplier: number; advice: string } | null;
-}
-export interface UpDownStatus {
-  running: boolean; last_tick: string | null; telegram: boolean; telegram_users?: number; windows: UpDownWindow[];
-  model: { version: string; kind: string; created_at: string; proven: boolean; summary: string; review: string | null } | null;
-  data: { windows_resolved: number; windows_total: number };
-  signals: UpDownSignal[]; record: { settled: number; wins: number; pnl_per_dollar: number };
-  daily: DailyPick | null; rule: { prob: number; min_edge: number; min_secs: number };
-  /** Shadow auto-trading: the trades the bot would have placed on its own (no money moved). */
-  shadow?: { text: string; mode: string; stopped: boolean; settled: number; won: number; pnl: number } | null;
 }
 
 export interface Quarter { index: number; title: string; weeks: [number, number]; public_deliverable: string; success_criteria: string[] }

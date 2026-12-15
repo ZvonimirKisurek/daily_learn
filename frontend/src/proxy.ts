@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { RENEW_BELOW_DAYS, SESSION_COOKIE, authConfig, cookieOptions, isHttps, createSessionToken, safeEqual, verifySessionToken } from "@/lib/session";
 
 /**
- * Password gate for the whole app, including Server Actions and /api/feed.
+ * Password gate for the whole app, including Server Actions.
  *
  * Why it exists: this app has no user accounts, but its Server Actions can mark tasks complete and trigger LLM
  * generation (which costs money). On the public internet that must not be open. Set BASIC_AUTH_USER and

@@ -36,7 +36,7 @@ frontend/                Next.js app (Step 5)
 | 2 | Scrapers, parsers, embeddings, dedup, Celery beat | done (untested against live DB/feeds, see below) |
 | 3 | Prompt engineering + weekly/daily generators, Pydantic output validation, skill matrix | done (tested with a fake LLM + real Postgres; not yet with a live OpenAI key) |
 | 4 | FastAPI endpoints (today, complete task, feed, skills) + AI summaries | done (62 tests incl. real-Postgres API tests) |
-| 5 | Next.js dashboard (Command Center + Intelligence Feed) | done (production build + real-browser checks against the real API on demo data) |
+| 5 | Next.js dashboard (Command Center; the Intelligence Feed was removed 2026-12-15) | done (production build + real-browser checks against the real API on demo data) |
 
 ## Run locally
 ```bash
@@ -92,11 +92,10 @@ Daily lessons follow a **21-level path from "What is AI?" to expert** ([`backend
 - After a level's lessons, its **level exam** unlocks: 10 fresh LLM-written questions, pass with 80% to move up (3 attempts/day, every retry is a new exam). Fail and you keep getting review lessons on that level.
 - **Placement exam** (18 fixed questions, 3 per tier, [`placement.yaml`](backend/curriculum/placement.yaml)): skips the tiers you already know. It can only move you up.
 - **XP** (quiz 10, +5 first try; exercise 10 + 2 x score; essay 5; finished lesson +10; level exam +50), a **day streak**, and an **AI knowledge score** (0-100 = share of the path proven).
-- **Intelligence Feed "For you"** (the default sort) ranks stories by embedding similarity to your current level, not just your skill gaps.
 - All grading is deterministic code against answer keys stored server-side ([`app/curriculum/levels.py`](backend/app/curriculum/levels.py)); the LLM writes questions, never grades them. Apply migration `20261109000010_learning_path.sql`; regenerate today's lesson with `python -m app.cli generate-daily --force` to get the new format.
 
 ## Two learning tracks
-The site teaches two subjects side by side, each with its own path, skills (one skill graph each), sources, daily lesson, exams and feed. Switch with the tabs (the track lives in the URL: `?track=management`).
+The site teaches two subjects side by side, each with its own path, skills (one skill graph each), sources, daily lesson and exams. Switch with the tabs (the track lives in the URL: `?track=management`).
 
 | Track | Path | Sources |
 |---|---|---|
@@ -106,25 +105,13 @@ The site teaches two subjects side by side, each with its own path, skills (one 
 You choose which paths you take on `/paths` (table `learner_paths`, migration `20261215000030_learning_paths.sql`); a paused path keeps its progress, gets no new lessons and its review cards wait. Project Management lessons are written by a veteran PM/PgMP/PfMP prompt ([`prompts_pm.py`](backend/app/curriculum/prompts_pm.py)): every reading has a "Terms to know" section (WBS, CPM, EVM, CPI...), calculations are shown step by step, and the exercise is a short written decision or calculation on a concrete case. `/pm-drill` is the path's kata: five calculations a day (earned value, critical path, PERT, EMV, NPV, WSJF...) generated and graded by code ([`pmdrill.py`](backend/app/mastery/pmdrill.py)). CLI: `--track pm` on `ingest`, `generate-daily` and `regenerate-lessons`. The former `management` track (team lead to C-level) is retired: its rows stay in the database as history but are no longer shown, scheduled or reviewed.
 
 ## Running the AI on a Claude subscription instead of an API key
-`LLM_PROVIDER=claude_code` makes lessons, grading, exams, summaries and the Bitcoin forecast run through the official Claude Code program in headless mode ([`claude_code.py`](backend/app/curriculum/claude_code.py)), signed in with your own Claude account, so usage counts against your plan instead of a per-token bill.
+`LLM_PROVIDER=claude_code` makes lessons, grading, exams and summaries run through the official Claude Code program in headless mode ([`claude_code.py`](backend/app/curriculum/claude_code.py)), signed in with your own Claude account, so usage counts against your plan instead of a per-token bill.
 
 1. On your own computer run `claude setup-token` (opens the browser, prints a one-year token).
 2. Put `LLM_PROVIDER=claude_code` and `CLAUDE_CODE_OAUTH_TOKEN=<token>` in `.env`, rebuild the containers (the backend image installs Claude Code).
 3. Check: `docker compose -f docker-compose.prod.yml exec api claude -p "say ok"`.
 
-Limits: this is for a single-owner site (your own subscription, your own use). Embeddings (de-duplication, ranking, the feed) are not offered by Claude and still use `OPENAI_API_KEY`, which costs cents per month. When the plan's usage limit is hit, generation pauses until it resets.
-
-## Bitcoin page: live while open
-While the Bitcoin page is open and visible it sends a heartbeat about once a minute ([`live.py`](backend/app/bitcoin/live.py)): the price is refreshed, the news feeds are re-read every 5 minutes, and a new forecast starts only when fresh Bitcoin headlines arrived (at most every 30 minutes) or the forecast is over 6 hours old. A closed tab sends nothing, so nothing runs; the 09:00 scheduled forecast is off unless `BITCOIN_BACKGROUND_FORECAST=true`. The bet advisor re-evaluates your last check-in at the live price and flags when the verdict would change. Apply migration `20261111000012_bitcoin_live.sql`.
-
-## Bitcoin bet advisor (daily binary up/down)
-On the Bitcoin page: enter your balance on the prediction site, the target price ("BTC above $K at settlement") and the YES share price. [`backend/app/bitcoin/betting.py`](backend/app/bitcoin/betting.py) answers with plain arithmetic, no LLM: bet UP (buy YES), bet DOWN (buy NO) or no bet, the number of shares, and take-profit / stop-loss prices.
-
-- **Probability**: the 1-day forecast's direction and confidence become a drift on a random walk with the measured daily volatility, giving P(price > K at settlement) for any strike and time left. The stated confidence is first scaled toward 50% by how often past 1-day forecasts were right (no proven edge = no directional view), and the result is clamped to 2-98%.
-- **Edge and size**: bet only if the probability beats the price by 5 points; size = quarter-Kelly on the active bankroll, capped at 10%, floored at the $1 minimum order.
-- **Vault**: each time the balance sets a new high, half of the gain is locked in a vault that is never bet again. Losses never pull from it; an active bankroll below the minimum order means stop.
-- **During the day**: "Sell or hold?" applies the exit rules (market pays more than the model's value, 70% of the upside captured, 40% of the cost lost).
-- Settings: `BITCOIN_BET_*` in `app/config.py` (edge, Kelly share, cap, fee, settlement hour and timezone). Apply migration `20261110000011_bitcoin_bets.sql`. Experimental and not financial advice: it never places a bet.
+Limits: this is for a single-owner site (your own subscription, your own use). Embeddings (de-duplication, ranking) are not offered by Claude and still use `OPENAI_API_KEY`, which costs cents per month. When the plan's usage limit is hit, generation pauses until it resets.
 
 ## How the intelligence layer works (read this to learn the ML concepts)
 
@@ -161,7 +148,7 @@ pytest                                        # includes real-Postgres integrati
 
 ```
 Browser ──HTML/RSC stream──► Next.js server ──Bearer token──► FastAPI ──async psycopg──► Postgres/pgvector
-   │  ▲                         │  (server components, server actions, /api/feed proxy)
+   │  ▲                         │  (server components, server actions)
    │  └─ optimistic UI          └─ the browser never sees API_TOKEN and never calls FastAPI -> no CORS on this path
    └─ Server Action: tick a task ─► POST /api/tasks/{id}/complete ─► refresh() re-renders every consumer
 ```
@@ -170,11 +157,9 @@ Browser ──HTML/RSC stream──► Next.js server ──Bearer token──�
 
 **Why Pydantic at both boundaries.** At the LLM boundary it turns an unreliable producer into typed, validated data (with repair). At the HTTP boundary `response_model` serialises, hides undeclared fields and generates the OpenAPI schema. The briefing API models *inherit* the LLM output models, so the contract the model is asked to satisfy and the one the UI consumes cannot drift.
 
-**Consuming the feed (dedup + relevance).** Ingestion collapses near-identical stories (`duplicate_of`); the API hides the copies and reports `also_covered_by`, so "also on 2" means two other sources carried the same story. `skill_match.similarity` is the cosine similarity between the article's embedding and your skill's description embedding. It is *not* a percentage (typical values 0.15-0.5), so the API also returns a `strength` bucket; calibrate the thresholds on your own data with `python -m app.cli feed-stats`. `sort=relevance` ranks by `similarity * (0.5 + 0.5 * gap)`: matches to skills you are furthest from target on float up. Pagination is keyset (cursor = last sort value + id), which stays correct while new articles arrive; `OFFSET` would skip or repeat rows.
+**Server vs Client Components.** Default to Server Components: they fetch on the server (token stays secret, no client waterfall) and ship no JS. Client Components only where the browser is needed: `MissionBoard` (optimistic checkboxes), `PendingBriefing` (polling), `SkillProgress` (Recharts), `NavLinks` (active route). With Cache Components, anything per-request (API data, `searchParams`) sits inside `<Suspense>`, so the shell prerenders instantly and the data streams in (both routes build as "Partial Prerender"). **Not generated yet?** `/api/today` returns `state: "pending"` with a 200 (an expected state, not an error); the UI shows an empty state whose button enqueues the Celery job (202) and polls until ready, or says Redis/Celery is down (503). API down or wrong token renders an explanatory panel; unexpected failures hit `error.tsx` with a retry.
 
-**Server vs Client Components.** Default to Server Components: they fetch on the server (token stays secret, no client waterfall) and ship no JS. Client Components only where the browser is needed: `MissionBoard` (optimistic checkboxes), `PendingBriefing` (polling), `SkillProgress` (Recharts), `FeedList` ("Load more"), `NavLinks` (active route). With Cache Components, anything per-request (API data, `searchParams`) sits inside `<Suspense>`, so the shell prerenders instantly and the data streams in (both routes build as "Partial Prerender"). **Not generated yet?** `/api/today` returns `state: "pending"` with a 200 (an expected state, not an error); the UI shows an empty state whose button enqueues the Celery job (202) and polls until ready, or says Redis/Celery is down (503). API down or wrong token renders an explanatory panel; unexpected failures hit `error.tsx` with a retry.
-
-**Security notes.** Server Actions and the `/api/feed` proxy validate their inputs. Article/AI text is rendered as plain text (React escapes it) and links come only from the database. The Next app itself has no login: if you deploy it publicly, put it behind your host's access control (Vercel password protection, Cloudflare Access, basic auth).
+**Security notes.** Server Actions validate their inputs. Article/AI text is rendered as plain text (React escapes it) and links come only from the database. The Next app itself has no login: if you deploy it publicly, put it behind your host's access control (Vercel password protection, Cloudflare Access, basic auth).
 
 ```bash
 # terminal 1-3: backend (API + worker + scheduler)

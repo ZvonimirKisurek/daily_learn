@@ -1,22 +1,15 @@
 """Async SQL for the API. Every function takes the request's connection; none opens its own transaction."""
 from __future__ import annotations
 
-import base64
-import json
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
-from app.config import Settings
 from app.curriculum import levels as lv
 from app.curriculum.skills import apply_delta, compute_delta
 from app.mastery import habit
-
-
-class BadCursor(ValueError):
-    pass
 
 
 class SubmissionRequired(Exception):
@@ -349,165 +342,6 @@ async def finish_submission(conn: AsyncConnection, task_id: UUID, evaluation: di
             "xp": completion["xp"] if completion and not completion["already_completed"] else 0}
 
 
-# ----------------------------------------------------------------------------------------------- feed
-def _encode(sort: str, key, row_id) -> str:
-    return base64.urlsafe_b64encode(json.dumps([sort, key.isoformat() if isinstance(key, datetime) else key, str(row_id)]).encode()).decode()
-
-
-def _decode(cursor: str, sort: str):
-    try:
-        s, key, rid = json.loads(base64.urlsafe_b64decode(cursor.encode()))
-        if s != sort:
-            raise ValueError("cursor belongs to a different sort order")
-        return (datetime.fromisoformat(key) if sort == "recent" else float(key)), UUID(rid)
-    except Exception as exc:
-        raise BadCursor("invalid cursor") from exc
-
-
-def _strength(sim: float, s: Settings) -> str:
-    return "strong" if sim >= s.match_strong else "moderate" if sim >= s.match_moderate else "weak"
-
-
-async def fetch_feed(
-    conn: AsyncConnection, settings: Settings, *, category: str | None, skill: str | None, sort: str,
-    limit: int, cursor: str | None, days: int, min_strength: str | None = None, level_vec=None, track: str = "ai",
-) -> dict:
-    """Keyset-paginated feed of canonical (de-duplicated) articles.
-
-    Dedup in the data flow: ingestion stored near-identical stories with `duplicate_of` pointing at the first
-    one seen; here `duplicate_of is null` hides the copies and `also_covered_by` reports which other sources
-    carried the story - so the UI can show "also on The Verge, TechCrunch" instead of five rows.
-
-    Relevance in the data flow: the LATERAL subquery finds, per article, the nearest skill vector by cosine
-    distance (`<=>`). similarity = 1 - distance. `relevance = similarity * (0.5 + 0.5 * gap)` boosts matches to
-    skills where you are furthest from target. Cosine values for article-vs-skill-description text are
-    typically 0.15-0.5, NOT percentages: the API therefore also returns a coarse `strength` bucket whose
-    thresholds you calibrate with `python -m app.cli feed-stats`.
-
-    Keyset vs OFFSET: `OFFSET 1000` makes Postgres read and discard 1000 rows, and rows inserted meanwhile shift
-    the pages (duplicates/skips). Keyset resumes strictly after the last (sort_key, id) seen - stable and fast.
-    """
-    key = "ts" if sort == "recent" else "relevance"
-    # "For you": rank by closeness to what you are learning NOW (your level's query vector), not to your skill gaps.
-    for_you = sort == "for_you" and level_vec is not None
-    relevance_sql = ("coalesce((1 - (a.embedding <=> %(lvec)s))::double precision, 0)" if for_you
-                     else "coalesce(best.sim * (0.5 + 0.5 * best.gap), 0)::double precision")
-    params: dict = {"since": datetime.now(timezone.utc) - timedelta(days=days), "limit": limit + 1, "track": track}
-    inner = ["a.duplicate_of is null", "coalesce(a.published_at, a.fetched_at) >= %(since)s", "s.track = %(track)s"]
-    outer = []
-    if category:
-        inner.append("s.category = %(category)s")
-        params["category"] = category
-    if skill:
-        outer.append("best_skill = %(skill)s")
-        params["skill"] = skill
-    if min_strength:
-        # Precision knob: drop articles whose best-skill similarity is below the chosen bucket's threshold.
-        params["min_sim"] = settings.match_strong if min_strength == "strong" else settings.match_moderate
-        outer.append("similarity >= %(min_sim)s")
-    if cursor:
-        params["ck"], params["cid"] = _decode(cursor, sort)
-        outer.append(f"({key}, id) < (%(ck)s::{'timestamptz' if sort == 'recent' else 'double precision'}, %(cid)s::uuid)")
-    sql = f"""
-      select * from (
-        select a.id, a.title, a.url, a.summary, a.ai_summary, a.engagement,
-               coalesce(a.published_at, a.fetched_at) as ts,
-               s.slug as source_slug, s.name as source_name, s.category,
-               best.slug as best_skill, best.name as best_skill_name, best.sim::double precision as similarity,
-               {relevance_sql} as relevance,
-               array(select distinct s2.name from articles d join sources s2 on s2.id = d.source_id
-                     where d.duplicate_of = a.id order by s2.name) as also_covered_by
-        from articles a join sources s on s.id = a.source_id
-        left join lateral (
-          select k.slug, k.name, 1 - (a.embedding <=> k.embedding) as sim,
-                 greatest(0, least(1, (k.target - k.level) / greatest(k.target, 1))) as gap
-          from skills k where k.embedding is not null and a.embedding is not null and k.track = %(track)s
-          order by a.embedding <=> k.embedding limit 1
-        ) best on true
-        where {' and '.join(inner)}
-      ) f
-      {'where ' + ' and '.join(outer) if outer else ''}
-      order by {key} desc, id desc limit %(limit)s"""
-    if for_you:
-        params["lvec"] = level_vec
-    rows = await (await conn.execute(sql, params)).fetchall()
-    more = len(rows) > limit
-    rows = rows[:limit]
-    items = [{
-        "id": r["id"], "title": r["title"], "url": r["url"], "source_slug": r["source_slug"], "source_name": r["source_name"],
-        "category": r["category"], "published_at": r["ts"], "summary": r["summary"], "ai_summary": r["ai_summary"],
-        "engagement": r["engagement"], "relevance": round(r["relevance"], 4), "also_covered_by": r["also_covered_by"],
-        "skill_match": None if r["best_skill"] is None else {
-            "skill_slug": r["best_skill"], "skill_name": r["best_skill_name"], "similarity": round(r["similarity"], 4),
-            "strength": _strength(r["similarity"], settings)},
-    } for r in rows]
-    nxt = _encode(sort, rows[-1]["ts"] if sort == "recent" else rows[-1]["relevance"], rows[-1]["id"]) if more and rows else None
-    return {"items": items, "next_cursor": nxt}
-
-
-# ----------------------------------------------------------------------------------------------- Phase 11: Bitcoin
-_BTC_LABELS = {"1d": "Tomorrow", "3d": "3 Days", "7d": "7 Days", "14d": "2 Weeks"}
-
-
-async def fetch_bitcoin_latest(conn: AsyncConnection, news_limit: int = 25) -> dict:
-    """Latest spot price, latest forecast reshaped into a `horizons` list (so the UI just maps over it), recent news."""
-    from app.bitcoin.technicals import HORIZONS
-
-    price = await (await conn.execute(
-        "select price_usd, source, fetched_at from bitcoin_prices order by fetched_at desc limit 1")).fetchone()
-    pred = await (await conn.execute("select * from bitcoin_predictions order by created_at desc limit 1")).fetchone()
-    news = await (await conn.execute(
-        """select id, source_name, title, url, summary, btc_relevant, published_at from bitcoin_news
-           order by published_at desc limit %s""", (news_limit,))).fetchall()
-    prediction = None
-    if pred:
-        current = float(pred["current_price"])
-        inputs = pred["inputs"] or {}
-        sigma = (inputs.get("technicals") or {}).get("one_sigma_move") or {}
-        made_on = pred["created_at"].date()
-        prediction = {
-            **{k: pred[k] for k in ("id", "created_at", "model", "trigger", "sentiment_score", "sentiment_summary", "technical_summary")},
-            "current_price": current,
-            "horizons": [{
-                "key": key, "label": _BTC_LABELS[key], "days": days, "target_date": made_on + timedelta(days=days),
-                "predicted_price": float(pred[f"predicted_price_{key}"]),
-                "change_pct": round((float(pred[f"predicted_price_{key}"]) / current - 1) * 100, 2),
-                "confidence": pred[f"confidence_{key}"], "reasoning": pred[f"reasoning_{key}"], "one_sigma_usd": sigma.get(key),
-            } for key, days in HORIZONS],
-            "technicals": inputs.get("technicals") or {},
-            "history": inputs.get("history") or [],
-            "cited_news": [{k: n[k] for k in ("ref", "title", "url", "source")} for n in inputs.get("news") or []],
-        }
-    run = await (await conn.execute(
-        """select id, trigger, status, error, created_at, started_at, finished_at,
-                  (status = 'queued' and created_at < now() - interval '2 minutes') as stalled
-           from bitcoin_runs order by created_at desc limit 1""")).fetchone()
-    return {"price": dict(price) | {"price_usd": float(price["price_usd"])} if price else None, "prediction": prediction, "news": news, "run": run}
-
-
-async def active_bitcoin_run(conn: AsyncConnection) -> dict | None:
-    """A run that is genuinely in flight. Queued rows older than 2 minutes and running rows older than 15 are treated as
-    dead (no worker, or a crashed process), so they can't block the button forever."""
-    return await (await conn.execute(
-        """select id from bitcoin_runs where (status = 'queued' and created_at > now() - interval '2 minutes')
-              or (status = 'running' and started_at > now() - interval '15 minutes') order by created_at desc limit 1""")).fetchone()
-
-
-async def create_bitcoin_run(conn: AsyncConnection, trigger: str) -> UUID:
-    return (await (await conn.execute("insert into bitcoin_runs (trigger) values (%s) returning id", (trigger,))).fetchone())["id"]
-
-
-async def fail_bitcoin_run(conn: AsyncConnection, run_id: UUID, error: str) -> None:
-    await conn.execute("update bitcoin_runs set status = 'failed', error = %s, finished_at = now() where id = %s", (error[:1000], run_id))
-
-
-async def bitcoin_generated_recently(conn: AsyncConnection, minutes: int) -> bool:
-    row = await (await conn.execute(
-        "select exists(select 1 from bitcoin_predictions where created_at > now() - make_interval(mins => %s)) as e", (minutes,))).fetchone()
-    return row["e"]
-
-
-# ----------------------------------------------------------------------------------------------- learning path
 async def submit_quiz(conn: AsyncConnection, task_id: UUID, answers: list[int]) -> dict:
     """Grade the reading quiz. Pass (>= pass_percent) completes the reading, which unlocks the hands-on exercise.
     A failed attempt says WHICH answers were wrong but not the right options: the fix is in the chapter, not in guessing."""
@@ -691,13 +525,3 @@ async def submit_exam(conn: AsyncConnection, exam_id: UUID, answers: list[int]) 
             "passed": passed, "pass_mark": lv.pass_mark(len(questions), lad.pass_percent) if exam["kind"] == "level" else None,
             "results": detailed, "previous_level": before, "new_level": after,
             "new_level_title": lad.level(after).title, "xp": xp, "placement": placement}
-
-
-async def level_query_vector(conn: AsyncConnection, lad: lv.Ladder, track: str = "ai") -> tuple[dict, object | None]:
-    """The Intelligence Feed's "For you" query: the current level's own embedding, else its skill's embedding."""
-    p = await (await conn.execute("select current_level from learner_progress where track = %s", (track,))).fetchone()
-    level = lad.level(p["current_level"] if p else 1)
-    row = await (await conn.execute(
-        """select coalesce((select embedding from level_embeddings where level = %s and track = %s),
-                           (select embedding from skills where slug = %s)) as v""", (level.index, track, level.skill))).fetchone()
-    return {"index": level.index, "title": level.title, "tier_name": lad.tier_name(level.tier), "skill": level.skill}, row["v"] if row else None
