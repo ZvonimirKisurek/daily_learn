@@ -91,30 +91,6 @@ async def client(db, monkeypatch):
     get_settings.cache_clear()
 
 
-async def test_min_strength_filter_is_a_precision_knob(client, db):
-    seed_articles(24)
-    from app.db import get_pool
-    with get_pool().connection() as conn:
-        for r in conn.execute("select slug from skills").fetchall():
-            conn.execute("update skills set embedding=%s where slug=%s", (unit_vec(rng), r["slug"]))
-    everything = (await client.get("/api/feed", params={"limit": 50})).json()["items"]
-    sims = sorted(i["skill_match"]["similarity"] for i in everything)
-    strong_cut = sims[len(sims) // 2]
-    get_settings.cache_clear()
-    import os
-    os.environ["MATCH_STRONG"], os.environ["MATCH_MODERATE"] = str(strong_cut), str(sims[2])
-    get_settings.cache_clear()
-    try:
-        strong = (await client.get("/api/feed", params={"limit": 50, "min_strength": "strong"})).json()["items"]
-        moderate = (await client.get("/api/feed", params={"limit": 50, "min_strength": "moderate"})).json()["items"]
-    finally:
-        del os.environ["MATCH_STRONG"], os.environ["MATCH_MODERATE"]
-        get_settings.cache_clear()
-    assert 0 < len(strong) < len(moderate) < len(everything)
-    assert all(i["skill_match"]["strength"] == "strong" for i in strong)
-    assert (await client.get("/api/feed", params={"min_strength": "weak"})).status_code == 422
-
-
 async def test_roadmap_week_steers_prompt_and_is_exposed_by_the_api(client, db):
     seed_articles()
     s = Settings(timezone="UTC", min_candidates=10, roadmap_start="2026-10-26", roadmap_file="curriculum/roadmap.yaml")

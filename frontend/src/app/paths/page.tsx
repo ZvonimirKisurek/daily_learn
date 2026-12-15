@@ -21,7 +21,7 @@ export default function PathsPage() {
         <div className="eyebrow mb-3 flex items-center gap-2"><Milestone className="size-3.5" /> Learning paths</div>
         <h1 className="text-4xl font-semibold tracking-tight"><span className="gradient-text">Choose what you are becoming</span></h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
-          Each path is its own career ladder: daily lessons, a level exam to move up, a skill matrix, a feed and review cards. Take one or
+          Each path is its own career ladder: daily lessons, a level exam to move up, a skill matrix and review cards. Take one or
           several. Pausing a path keeps everything you earned; its lessons stop and its review cards wait until you take it again.
         </p>
       </header>

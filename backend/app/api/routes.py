@@ -15,16 +15,14 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.api import queries
 from app.api.deps import Cfg, Conn, Pool, QueueUnavailable, get_enqueue, get_llm, require_token
-from app.api.schemas import (AuditItemOut, AuditReviewIn, AnswersIn, MemoIn, MemoOut, NextOut, BitcoinPulseOut, BetAdviceOut, BetCheckIn, BetCheckOut, BetIn, BetOverviewOut, BitcoinLatestOut, CompletionOut, ExamOut, ExamResultOut, ExamStartIn, NotesIn, NotesOut, FeedPage,
+from app.api.schemas import (AuditItemOut, AuditReviewIn, AnswersIn, MemoIn, MemoOut, NextOut, CompletionOut, ExamOut, ExamResultOut, ExamStartIn, NotesIn, NotesOut,
                              ProgressOut, QueueOut, QuizOut, SkillOut, SubmissionIn, SubmissionOut, TaskDetailOut, TodayOut)
-from app.bitcoin import advisor, live
 from app.curriculum import levels
 from app.mastery import acceptance, pytest_report
 from app.mastery import queries as mq
 from app.curriculum.errors import LLMBudgetExceeded, LLMError
 from app.curriculum.evaluation import evaluate
 from app.curriculum.generators import generate_level_exam
-from app.ingestion.models import Category
 
 # Auth applies to the whole router; /health lives outside it.
 log = logging.getLogger(__name__)
@@ -256,29 +254,6 @@ async def skills(conn: Conn):
     return await queries.fetch_skills(conn)
 
 
-@router.get("/feed", response_model=FeedPage)
-async def feed(
-    conn: Conn, cfg: Cfg,
-    category: Annotated[Category | None, Query(description="research | industry_news | engineering_blog | community | newsletter | researcher")] = None,
-    skill: Annotated[str | None, Query(max_length=40, pattern=r"^[a-z0-9-]+$", description="only articles whose best-matching skill is this slug")] = None,
-    sort: Literal["recent", "relevance", "for_you"] = "recent",
-    limit: Annotated[int, Query(ge=1, le=50)] = 20,
-    cursor: Annotated[str | None, Query(max_length=200)] = None,
-    days: Annotated[int, Query(ge=1, le=60)] = 14,
-    min_strength: Annotated[Literal["moderate", "strong"] | None, Query(description="hide articles weaker than this skill-match bucket")] = None,
-    track: Track = "ai",
-):
-    for_level, vec = (None, None)
-    if sort == "for_you":
-        for_level, vec = await queries.level_query_vector(conn, levels.ladder(track), track)
-    try:
-        page = await queries.fetch_feed(conn, cfg, category=category, skill=skill, sort=sort, limit=limit, cursor=cursor, days=days,
-                                        min_strength=min_strength, level_vec=vec, track=track)
-        return {**page, "for_level": for_level if vec is not None else None}
-    except queries.BadCursor as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-
 @router.post("/briefing/generate", response_model=QueueOut, status_code=status.HTTP_202_ACCEPTED)
 async def generate_briefing(conn: Conn, cfg: Cfg, enqueue: Annotated[Callable[..., None], Depends(get_enqueue)], track: Track = "ai"):
     """For the empty state: ask a Celery worker to generate today's briefing now. Returns immediately (202);
@@ -296,106 +271,6 @@ async def generate_briefing(conn: Conn, cfg: Cfg, enqueue: Annotated[Callable[..
         msg = str(exc) if isinstance(exc, QueueUnavailable) else "task queue unavailable"
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, msg) from exc
     return QueueOut(queued=True)
-
-
-# ----------------------------------------------------------------------------------------------- Phase 11: Bitcoin
-_BTC_MISSING = ("Bitcoin tables are missing in this database. Apply supabase/migrations/20261108000008_bitcoin.sql and "
-                "20261109000009_bitcoin_runs.sql, then reload.")
-
-
-@router.get("/bitcoin/latest", response_model=BitcoinLatestOut)
-async def bitcoin_latest(conn: Conn):
-    """Latest BTC price, the latest AI forecast (4 horizons with confidence + reasoning), recent news, and the status of
-    the most recent run. Before the first run everything is null/empty: a normal 200, not an error."""
-    try:
-        return await queries.fetch_bitcoin_latest(conn)
-    except psycopg.errors.UndefinedTable:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _BTC_MISSING) from None
-
-
-@router.post("/bitcoin/generate", response_model=QueueOut, status_code=status.HTTP_202_ACCEPTED)
-async def bitcoin_generate(pool: Pool, cfg: Cfg, enqueue: Annotated[Callable[..., None], Depends(get_enqueue)]):
-    """Manual trigger (the dashboard's Refresh button). Only ENQUEUES: feeds + an LLM call take 15-60 s, far too long to
-    hold an HTTP request. A `bitcoin_runs` row (status `queued`) is created first and its id travels with the job, so the
-    UI can show queued -> running -> succeeded/failed (with the reason) instead of polling blindly.
-
-    Explicit short transactions (not the per-request `Conn`): the run row must be COMMITTED before the job starts, or a
-    fast inline job could look for a row that isn't visible yet."""
-    try:
-        async with pool.connection() as conn:
-            if await queries.bitcoin_generated_recently(conn, cfg.bitcoin_regen_cooldown_minutes):
-                return QueueOut(queued=False, reason=f"A forecast was generated in the last {cfg.bitcoin_regen_cooldown_minutes} minutes.")
-            if active := await queries.active_bitcoin_run(conn):
-                return QueueOut(queued=True, reason="An analysis is already running.", run_id=active["id"])
-            run_id = await queries.create_bitcoin_run(conn, "manual")
-    except psycopg.errors.UndefinedTable:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _BTC_MISSING) from None
-    try:
-        await run_in_threadpool(enqueue, "app.tasks.generate_bitcoin_daily_insight", trigger="manual", run_id=str(run_id))
-    except Exception as exc:
-        msg = str(exc) if isinstance(exc, QueueUnavailable) else "Analysis engine offline: could not start the job. Please try again later."
-        async with pool.connection() as conn:
-            await queries.fail_bitcoin_run(conn, run_id, msg)
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, msg) from exc
-    return QueueOut(queued=True, run_id=run_id)
-
-
-@router.get("/bitcoin/updown")
-async def bitcoin_updown(cfg: Cfg):
-    """The 5m/15m Up/Down markets: current windows, the model's report card, recent signals, the daily plan."""
-    from app.updown import live as updown
-
-    try:
-        return await run_in_threadpool(updown.status, cfg)
-    except psycopg.errors.UndefinedTable:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "The Up/Down tables are missing. Apply supabase/migrations/20261127000015_updown.sql, then reload.") from None
-
-
-@router.post("/bitcoin/pulse", response_model=BitcoinPulseOut)
-async def bitcoin_pulse(cfg: Cfg, enqueue: Annotated[Callable[..., None], Depends(get_enqueue)]):
-    """Called by the Bitcoin page on open and about once a minute while its tab is visible: refresh the price and the
-    news, and start a forecast when fresh Bitcoin headlines arrived since the last one. No visitor, no work."""
-    try:
-        return await run_in_threadpool(live.pulse, cfg, enqueue)
-    except psycopg.errors.UndefinedTable:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _BTC_MISSING) from None
-    except psycopg.errors.CheckViolation:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Apply supabase/migrations/20261111000012_bitcoin_live.sql, then reload.") from None
-
-
-_BET_MISSING = "The bet advisor's table is missing. Apply supabase/migrations/20261110000011_bitcoin_bets.sql, then reload."
-
-
-async def _advisor(fn, *args, **kw):
-    """The advisor is synchronous (one outbound price request + small queries): run it in a worker thread."""
-    try:
-        return await run_in_threadpool(fn, *args, **kw)
-    except advisor.AdvisorError as exc:
-        raise HTTPException(exc.status, exc.detail) from None
-    except psycopg.errors.UndefinedTable:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _BET_MISSING) from None
-
-
-@router.get("/bitcoin/bet", response_model=BetOverviewOut)
-async def bitcoin_bet_overview(cfg: Cfg):
-    """Bankroll state (active / vault / peak), the latest recommendation, recent history and the rule parameters."""
-    return await _advisor(advisor.overview, cfg)
-
-
-@router.post("/bitcoin/bet", response_model=BetAdviceOut)
-async def bitcoin_bet_advise(body: BetIn, cfg: Cfg):
-    """The daily check-in: report your balance; get the direction, the stake in dollars and the highest share price worth
-    paying. Pure arithmetic on the latest forecast (betting.py): quarter-Kelly, a hard cap, and the vault sweep."""
-    return await _advisor(advisor.advise, cfg, **body.model_dump())
-
-
-@router.post("/bitcoin/bet/check", response_model=BetCheckOut)
-async def bitcoin_bet_check(body: BetCheckIn, cfg: Cfg):
-    """Before settlement: sell the open position at the current price, or keep holding? Nothing is stored."""
-    return await _advisor(advisor.check, cfg, sell_price=body.sell_price, paid_price=body.paid_price)
-
 
 
 # ---------------------------------------------------------------------------- content audit (Phase 0)

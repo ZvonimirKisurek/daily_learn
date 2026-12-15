@@ -2,7 +2,7 @@ import "server-only";
 
 import { withTrack, type Track } from "./tracks";
 import type {
-  AuditItem, AuditReviewInput, NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
+  AuditItem, AuditReviewInput, NextLesson, Completion, Exam, ExamKind, ExamResult,
   GradeResult, Habit, KataDebugResult, KataDetail, KataList, KataSubmitResult, LearningPath, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult, Skill, SubmissionResult,
   TaskDetail, Today,
 } from "./types";
@@ -11,8 +11,7 @@ import type {
  * Server-side client for the FastAPI backend.
  *
  * `server-only` makes the build fail if a Client Component ever imports this file, so API_TOKEN can never
- * ship to the browser. The browser talks only to Next.js; Next.js (server components, server actions, the
- * /api/feed route handler) talks to FastAPI. That is why the backend needs no browser-facing auth and why
+ * ship to the browser. The browser talks only to Next.js; Next.js (server components and server actions) talks to FastAPI. That is why the backend needs no browser-facing auth and why
  * CORS never comes into play on the main path.
  */
 const BASE = process.env.API_URL ?? "http://localhost:8000";
@@ -76,28 +75,9 @@ export const submitExam = (id: string, answers: number[]) =>
   request<ExamResult>(`/api/exams/${id}/submit`, { method: "POST", body: JSON.stringify({ answers }) });
 export const saveNotes = (id: string, notes: string) =>
   request<{ notes: string; updated_at: string | null }>(`/api/tasks/${id}/notes`, { method: "PUT", body: JSON.stringify({ notes }) });
-/** Phase 11: latest BTC price, the latest AI forecast (4 horizons) and recent crypto news. */
-export const getBitcoinLatest = () => request<BitcoinLatest>("/api/bitcoin/latest");
-/** Enqueue a fresh forecast (202). `queued: false` + reason when one was made within the cooldown. */
-export const queueBitcoin = () => request<{ queued: boolean; reason: string | null; run_id: string | null }>("/api/bitcoin/generate", { method: "POST" });
-/** Live mode heartbeat: refresh price + news, start a forecast if fresh Bitcoin headlines arrived. Fetches feeds: longer timeout. */
-export const pulseBitcoin = () => request<BitcoinPulse>("/api/bitcoin/pulse", { method: "POST" }, 60_000);
-/** The 5m/15m Up/Down markets: current windows, the model's report card, signals and the daily plan. */
-export const getBitcoinUpDown = () => request<UpDownStatus>("/api/bitcoin/updown");
-/** Bet advisor: bankroll state, the latest recommendation and recent history. */
-export const getBitcoinBet = () => request<BetOverview>("/api/bitcoin/bet");
-/** The daily check-in. Fetches a live price server-side, so it gets a longer timeout. */
-export const adviseBitcoinBet = (body: BetInput) => request<BetAdvice>("/api/bitcoin/bet", { method: "POST", body: JSON.stringify(body) }, 40_000);
-export const checkBitcoinBet = (sell_price: number, paid_price?: number) =>
-  request<BetCheck>("/api/bitcoin/bet/check", { method: "POST", body: JSON.stringify({ sell_price, paid_price }) }, 40_000);
 export const queueBriefing = (track: Track = "ai") =>
   request<{ queued: boolean; reason: string | null }>(withTrack("/api/briefing/generate", track), { method: "POST" });
 
-export function getFeed(q: FeedQuery) {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && !(k === "track" && v === "ai")) p.set(k, String(v));
-  return request<FeedPage>(`/api/feed?${p}`);
-}
 
 /** Await a promise into a [value, error] tuple so Server Components can branch without JSX inside try/catch. */
 export async function attempt<T>(p: Promise<T>): Promise<[T, null] | [null, unknown]> {
