@@ -73,10 +73,11 @@ async def catchup(conn: Conn, cfg: Cfg):
 
 # ------------------------------------------------------------------------------------------------ reviews
 @router.get("/reviews", response_model=list[ReviewCardOut])
-async def reviews_due(conn: Conn, cfg: Cfg, limit: Annotated[int | None, Query(ge=1, le=100)] = None):
+async def reviews_due(conn: Conn, cfg: Cfg, limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+                      track: Annotated[str | None, Query(pattern="^(ai|pm)$", description="only this path's cards")] = None):
     """Cards due today or earlier, oldest first, at most REVIEW_DAILY_LIMIT different cards a day. The reference text is
     NOT included: answer first, then compare."""
-    return await mq.due_cards(conn, _today(cfg), limit or cfg.review_batch_limit, cfg.review_daily_limit)
+    return await mq.due_cards(conn, _today(cfg), limit or cfg.review_batch_limit, cfg.review_daily_limit, track)
 
 
 @router.get("/reviews/{card_id}/reference", response_model=ReviewReferenceOut)

@@ -61,7 +61,7 @@ async def test_today_pending_before_generation(client):
     assert r.status_code == 200
     body = r.json()
     assert body["state"] == "pending" and body["briefing"] is None and body["weekly_theme"] is None
-    assert len(body["skills"]) == 17 and {s["track"] for s in body["skills"]} == {"ai", "management"}
+    assert len(body["skills"]) == 17 and {s["track"] for s in body["skills"]} == {"ai", "pm"}   # the retired management graph is hidden
 
 
 async def test_today_ready_has_tasks_theme_and_resolved_urls(client, db):
@@ -592,84 +592,86 @@ async def test_done_days_lists_only_fully_finished_lessons(client, db):
     assert (await client.get("/api/briefings/done")).json() == [TODAY.isoformat()]
 
 
-# --------------------------------------------------------------------------------------------- tracks (AI + management)
-def generate_management_today():
-    """Today's management lesson. The seeded articles become management sources (a track is defined by its sources)."""
+# --------------------------------------------------------------------------------------------- tracks (AI + Project Management)
+def generate_pm_today():
+    """Today's Project Management lesson. The seeded articles become PM sources (a track is defined by its sources)."""
     from app.db import get_pool
     with get_pool().connection() as conn:
-        conn.execute("update sources set track = 'management'")
+        conn.execute("update sources set track = 'pm'")
     s = Settings(timezone="UTC", min_candidates=10, prompt_article_count=20)
-    return generators.generate_daily_briefing(day=TODAY, llm=FakeLLM(), embedder=FakeEmbedder(), settings=s, track="management")
+    return generators.generate_daily_briefing(day=TODAY, llm=FakeLLM(), embedder=FakeEmbedder(), settings=s, track="pm")
 
 
-async def test_management_track_has_its_own_lesson_path_and_progress(client, db):
+async def test_pm_track_has_its_own_lesson_path_and_progress(client, db):
     seed_articles()
     generate_today(level=1, legacy=False)                      # the AI lesson, from AI sources
-    out = generate_management_today()                          # same day, second track
-    assert out["payload"]["lesson"]["track"] == "management" and out["payload"]["lesson"]["title"] == "From maker to manager"
+    out = generate_pm_today()                                  # same day, second track
+    assert out["payload"]["lesson"]["track"] == "pm" and out["payload"]["lesson"]["title"] == "What a project is"
 
     ai = (await client.get("/api/today")).json()
-    mg = (await client.get("/api/today", params={"track": "management"})).json()
+    mg = (await client.get("/api/today", params={"track": "pm"})).json()
     assert ai["track"] == "ai" and ai["briefing"]["track"] == "ai" and ai["weekly_theme"] is not None
-    assert mg["track"] == "management" and mg["briefing"]["id"] != ai["briefing"]["id"] and mg["weekly_theme"] is None
-    assert mg["briefing"]["payload"]["lesson"]["topic"] == "A manager's output is the output of the team"
-    assert {t["skill_slug"] for t in mg["briefing"]["tasks"]} == {"mgmt-people"}
+    assert mg["track"] == "pm" and mg["briefing"]["id"] != ai["briefing"]["id"] and mg["weekly_theme"] is None
+    assert mg["briefing"]["payload"]["lesson"]["topic"] == "Projects vs operations: temporary, unique and progressively elaborated"
+    assert {t["skill_slug"] for t in mg["briefing"]["tasks"]} == {"pm-foundations"}
     assert (await client.get("/api/today", params={"track": "cooking"})).status_code == 422
+    assert (await client.get("/api/today", params={"track": "management"})).status_code == 422   # retired
 
-    with psycopg.connect(db) as conn:                           # finish the management lesson: quiz -> exercise -> essay
-        ids = {k: str(i) for i, k in conn.execute("select t.id, t.kind from daily_tasks t join daily_briefings b on b.id = t.briefing_id where b.track = 'management'")}
+    with psycopg.connect(db) as conn:                           # finish the PM lesson: quiz -> exercise -> essay
+        ids = {k: str(i) for i, k in conn.execute("select t.id, t.kind from daily_tasks t join daily_briefings b on b.id = t.briefing_id where b.track = 'pm'")}
     key = answer_key(db, "select quiz from daily_tasks where id = %s", ids["reading"])
     assert (await client.post(f"/api/tasks/{ids['reading']}/quiz", json={"answers": key})).json()["passed"]
     assert (await client.post(f"/api/tasks/{ids['hands_on']}/submit", json={"submission": GOOD_SUBMISSION, "test_output": PYTEST_PASS})).json()["passed"]
     assert (await client.post(f"/api/tasks/{ids['insight']}/complete")).json()["briefing_completed"]
     detail = (await client.get(f"/api/tasks/{ids['reading']}")).json()
-    assert detail["track"] == "management" and detail["lesson"]["track"] == "management"
+    assert detail["track"] == "pm" and detail["lesson"]["track"] == "pm"
 
-    pm = (await client.get("/api/progress", params={"track": "management"})).json()
+    pm = (await client.get("/api/progress", params={"track": "pm"})).json()
     pa = (await client.get("/api/progress")).json()
-    assert pm["track"] == "management" and pm["track_label"] == "Management & Leadership" and pm["lessons_done"] == 1
-    assert pm["level"]["title"] == "From maker to manager" and pm["level"]["tier_name"] == "Team Lead" and len(pm["path"]) == 22
+    assert pm["track"] == "pm" and pm["track_label"] == "Project Management" and pm["lessons_done"] == 1
+    assert pm["level"]["title"] == "What a project is" and pm["level"]["tier_name"] == "Project Coordinator" and len(pm["path"]) == 23
     assert pa["track"] == "ai" and pa["lessons_done"] == 0 and len(pa["path"]) == 21          # the AI path did not move
-    assert (await client.get("/api/briefings/done", params={"track": "management"})).json() == [TODAY.isoformat()]
+    assert (await client.get("/api/briefings/done", params={"track": "pm"})).json() == [TODAY.isoformat()]
     assert (await client.get("/api/briefings/done")).json() == []
     skills = {s["slug"]: s for s in (await client.get("/api/skills")).json()}
-    assert skills["mgmt-people"]["track"] == "management" and skills["mgmt-people"]["level"] > 20 and skills["rag"]["track"] == "ai"
+    assert skills["pm-foundations"]["track"] == "pm" and skills["pm-foundations"]["level"] > 20 and skills["rag"]["track"] == "ai"
+    assert "mgmt-people" not in skills
 
 
-async def test_management_exams_and_placement_are_separate_from_the_ai_track(client, db):
-    exam = (await client.post("/api/exams/start", json={"kind": "placement", "track": "management"})).json()
-    assert exam["track"] == "management" and exam["total"] == 18 and any("SLA" in q["question"] for q in exam["questions"])
+async def test_pm_exams_and_placement_are_separate_from_the_ai_track(client, db):
+    exam = (await client.post("/api/exams/start", json={"kind": "placement", "track": "pm"})).json()
+    assert exam["track"] == "pm" and exam["total"] == 18 and any("RACI" in q["question"] for q in exam["questions"])
     with psycopg.connect(db) as conn:
         qs = conn.execute("select questions from exams where id = %s", (exam["id"],)).fetchone()[0]
-    answers = [q["answer"] if q["tier"] == 1 else (q["answer"] + 1) % len(q["options"]) for q in qs]     # knows the Team Lead tier only
+    answers = [q["answer"] if q["tier"] == 1 else (q["answer"] + 1) % len(q["options"]) for q in qs]     # knows the Coordinator tier only
     out = (await client.post(f"/api/exams/{exam['id']}/submit", json={"answers": answers})).json()
-    assert out["track"] == "management" and out["new_level"] == 5 and out["new_level_title"] == "Hiring and building a team"
-    assert (await client.get("/api/progress", params={"track": "management"})).json()["level"]["index"] == 5
+    assert out["track"] == "pm" and out["new_level"] == 5 and out["new_level_title"] == "Scheduling and the critical path"
+    assert (await client.get("/api/progress", params={"track": "pm"})).json()["level"]["index"] == 5
     assert (await client.get("/api/progress")).json()["level"]["index"] == 1                              # AI untouched
     assert (await client.post("/api/exams/start", json={"kind": "placement"})).status_code == 200         # AI placement still available today
 
-    with psycopg.connect(db) as conn:                           # four finished management lessons on level 5 unlock ITS exam only
+    with psycopg.connect(db) as conn:                           # four finished PM lessons on level 5 unlock ITS exam only
         for d in range(1, 5):
-            conn.execute("insert into daily_briefings (day, payload, level, track, completed_at) values (current_date - %s, '{}', 5, 'management', now())", (d,))
+            conn.execute("insert into daily_briefings (day, payload, level, track, completed_at) values (current_date - %s, '{}', 5, 'pm', now())", (d,))
     assert (await client.post("/api/exams/start", json={"kind": "level"})).status_code == 409
-    lvl = (await client.post("/api/exams/start", json={"kind": "level", "track": "management"})).json()
-    assert lvl["track"] == "management" and lvl["level"] == 5
+    lvl = (await client.post("/api/exams/start", json={"kind": "level", "track": "pm"})).json()
+    assert lvl["track"] == "pm" and lvl["level"] == 5
     key = answer_key(db, "select questions from exams where id = %s", lvl["id"])
     ok = (await client.post(f"/api/exams/{lvl['id']}/submit", json={"answers": key})).json()
-    assert ok["passed"] and ok["new_level"] == 6 and ok["new_level_title"] == "Project and program management"
+    assert ok["passed"] and ok["new_level"] == 6 and ok["new_level_title"] == "Estimating honestly"
 
 
 async def test_feed_is_split_by_track(client, db):
     seed_articles(8)
     with_skill_embeddings(db)
     with psycopg.connect(db, autocommit=True) as conn:
-        conn.execute("update sources set track = 'management' where id in (select id from sources order by slug limit 1)")
-        n_mgmt = conn.execute("select count(*) from articles a join sources s on s.id = a.source_id where s.track = 'management'").fetchone()[0]
+        conn.execute("update sources set track = 'pm' where id in (select id from sources order by slug limit 1)")
+        n_mgmt = conn.execute("select count(*) from articles a join sources s on s.id = a.source_id where s.track = 'pm'").fetchone()[0]
     ai = (await client.get("/api/feed", params={"limit": 50})).json()["items"]
-    mg = (await client.get("/api/feed", params={"limit": 50, "track": "management", "sort": "for_you"})).json()
+    mg = (await client.get("/api/feed", params={"limit": 50, "track": "pm", "sort": "for_you"})).json()
     assert 0 < n_mgmt < 8 and len(mg["items"]) == n_mgmt and len(ai) == 8 - n_mgmt
-    assert mg["for_level"]["title"] == "From maker to manager" and {i["skill_match"]["skill_slug"][:5] for i in mg["items"]} == {"mgmt-"}
-    assert all(not i["skill_match"]["skill_slug"].startswith("mgmt-") for i in ai)
+    assert mg["for_level"]["title"] == "What a project is" and {i["skill_match"]["skill_slug"][:3] for i in mg["items"]} == {"pm-"}
+    assert all(not i["skill_match"]["skill_slug"].startswith(("pm-", "mgmt-")) for i in ai)
 
 
 async def test_next_lesson_is_the_oldest_unfinished_one_then_today(client, db):
@@ -687,5 +689,5 @@ async def test_next_lesson_is_the_oldest_unfinished_one_then_today(client, db):
         conn.execute("update daily_briefings set completed_at = now() where day = %s", (past,))
     body = (await client.get("/api/next")).json()
     assert body["mode"] == "today" and body["date"] == TODAY.isoformat() and body["unfinished"] == 1 and body["state"] == "ready"
-    mgmt = (await client.get("/api/next?track=management")).json()
-    assert mgmt["track"] == "management" and mgmt["state"] in ("pending", "rest") and mgmt["unfinished"] == 0
+    mgmt = (await client.get("/api/next?track=pm")).json()
+    assert mgmt["track"] == "pm" and mgmt["state"] in ("pending", "rest") and mgmt["unfinished"] == 0

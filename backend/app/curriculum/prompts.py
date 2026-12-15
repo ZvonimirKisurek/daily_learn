@@ -559,7 +559,7 @@ def build_chapter_prompt(plan: dict, lesson: dict, inspiration: list[RankedArtic
         f"{i}. {_esc(s['heading'])} (~{s['target_words']} words): {_esc(s['key_points'])}" for i, s in enumerate(plan["sections"], 1))
     goals = "\n".join(f"- {_esc(g)}" for g in plan["learning_goals"])
     quiz = "\n".join(f"- {_esc(q['question'])}" for q in plan.get("quiz", []))
-    code = ("Do not include code." if lesson.get("track") == "management"
+    code = ("Do not include code." if lesson.get("track") == "pm"
             else "Include at least one short, runnable ```python example." if lesson["level"] >= 5
             else "Code is optional at this level; keep it maths-free.")
     return (
@@ -628,8 +628,8 @@ def build_evaluation_prompt(task: dict, rubric: dict, submission: str, max_chars
 
 def lesson_systems(track: str) -> dict[str, str]:
     """The four system prompts of a daily lesson for one track: plan, chapter, insight, exam."""
-    if track == "management":
-        from app.curriculum import prompts_management as pm
+    if track == "pm":
+        from app.curriculum import prompts_pm as pm
 
         return {"plan": pm.DAILY_PLAN_SYSTEM, "chapter": pm.CHAPTER_SYSTEM, "insight": pm.INSIGHT_SYSTEM, "exam": pm.LEVEL_EXAM_SYSTEM}
     return {"plan": DAILY_PLAN_SYSTEM, "chapter": CHAPTER_SYSTEM, "insight": INSIGHT_SYSTEM, "exam": LEVEL_EXAM_SYSTEM}

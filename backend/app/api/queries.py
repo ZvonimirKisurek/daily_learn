@@ -51,7 +51,9 @@ TASK_COLS = ("id, kind, skill_slug, difficulty, title, completed_at, points_awar
 
 # ----------------------------------------------------------------------------------------------- skills
 async def fetch_skills(conn: AsyncConnection) -> list[dict]:
-    skills = await (await conn.execute("select slug, name, level, target, track from skills order by track, name")).fetchall()
+    # only the paths the app offers: a retired track's skills (the old 'management' graph) stay in the table, unshown
+    skills = await (await conn.execute("select slug, name, level, target, track from skills where track = any(%s) order by track, name",
+                                       (list(lv.TRACKS),))).fetchall()
     hist = await (await conn.execute(
         """select s.slug, h.level, h.recorded_at, h.delta from skill_history h join skills s on s.id = h.skill_id
            where h.recorded_at > now() - interval '30 days' order by h.recorded_at""")).fetchall()

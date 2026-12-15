@@ -29,8 +29,8 @@ from app.ingestion.models import Category
 # Auth applies to the whole router; /health lives outside it.
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
-# Which learning track a request is about: the AI/ML path (default) or the management path.
-Track = Annotated[Literal["ai", "management"], Query(description="learning track")]
+# Which learning track (path) a request is about: the AI/ML path (default) or the Project Management path.
+Track = Annotated[Literal["ai", "pm"], Query(description="learning track")]
 
 
 def _today(cfg) -> "datetime.date":

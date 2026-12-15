@@ -19,6 +19,12 @@ CARD_COLS = ("id, source, skill_slug, prompt, due_on, reps, lapses, interval_day
              "(context <> '') as has_reference")
 
 
+# Review is PATH-AWARE: only cards whose skill belongs to a path the learner takes (learner_paths.active) are served,
+# counted as due or overdue, or allowed to lock new work. Cards of a switched-off or retired path (the old 'management'
+# track) keep their schedule and history; they simply wait until that path is active again.
+ACTIVE_CARD = ("skill_slug in (select s.slug from skills s join learner_paths lp on lp.track = s.track where lp.active)")
+
+
 def monday(d: date) -> date:
     return d - timedelta(days=d.weekday())
 
@@ -50,7 +56,7 @@ async def catchup(conn: AsyncConnection, today: date, catchup_days: int) -> list
 
 # ----------------------------------------------------------------------------------------------- gates
 async def overdue_count(conn: AsyncConnection, today: date) -> int:
-    row = await (await conn.execute("select count(*) as n from review_cards where not suspended and due_on < %s", (today,))).fetchone()
+    row = await (await conn.execute(f"select count(*) as n from review_cards where not suspended and due_on < %s and {ACTIVE_CARD}", (today,))).fetchone()
     return row["n"]
 
 
@@ -102,16 +108,21 @@ async def quota_left(conn: AsyncConnection, today: date, daily_limit: int) -> in
     return None if daily_limit <= 0 else max(0, daily_limit - await reviewed_today(conn, today))
 
 
-async def due_cards(conn: AsyncConnection, today: date, limit: int, daily_limit: int = 0) -> list[dict]:
-    """Due cards, oldest first, capped by what is left of today's quota (REVIEW_DAILY_LIMIT)."""
+async def due_cards(conn: AsyncConnection, today: date, limit: int, daily_limit: int = 0, track: str | None = None) -> list[dict]:
+    """Due cards, capped by what is left of today's quota (REVIEW_DAILY_LIMIT). Without `track` the paths take turns
+    (oldest card of each path, then the next oldest of each...), so one path's backlog never crowds out the other."""
     left = await quota_left(conn, today, daily_limit)
     if left is not None:
         limit = min(limit, left)
     if limit <= 0:
         return []
     rows = await (await conn.execute(
-        f"select {CARD_COLS} from review_cards where not suspended and due_on <= %s order by due_on, created_at limit %s",
-        (today, limit))).fetchall()
+        f"""select {CARD_COLS}, track from (
+              select c.*, s.track, row_number() over (partition by s.track order by c.due_on, c.created_at) as turn
+              from review_cards c join skills s on s.slug = c.skill_slug
+              where not c.suspended and c.due_on <= %(t)s and c.{ACTIVE_CARD} and (%(track)s::text is null or s.track = %(track)s)) q
+            order by turn, due_on, created_at limit %(n)s""",
+        {"t": today, "track": track, "n": limit})).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -132,7 +143,7 @@ async def grade_card(conn: AsyncConnection, card_id: UUID, grade: int, answer: s
     await conn.execute("insert into review_log (card_id, grade, answer, feedback, interval_days) values (%s,%s,%s,%s,%s)",
                        (card_id, grade, answer, Jsonb(feedback) if feedback else None, state.interval_days))
     remaining = (await (await conn.execute(
-        "select count(*) as n from review_cards where not suspended and due_on <= %s", (today,))).fetchone())["n"]
+        f"select count(*) as n from review_cards where not suspended and due_on <= %s and {ACTIVE_CARD}", (today,))).fetchone())["n"]
     left = await quota_left(conn, today, daily_limit)
     if left is not None:
         remaining = min(remaining, left)  # what can still be served today, not the whole backlog
@@ -171,11 +182,11 @@ async def suspend_card(conn: AsyncConnection, card_id: UUID, suspended: bool) ->
 
 async def review_stats(conn: AsyncConnection, today: date) -> dict:
     counts = await (await conn.execute(
-        """select count(*) filter (where not suspended and due_on <= %(t)s) as due,
+        f"""select count(*) filter (where not suspended and due_on <= %(t)s) as due,
                   count(*) filter (where not suspended and due_on < %(t)s) as overdue,
                   count(*) filter (where not suspended) as active,
                   count(*) filter (where not suspended and due_on > %(t)s and due_on <= %(t)s + 7) as next_7_days
-           from review_cards""", {"t": today})).fetchone()
+           from review_cards where {ACTIVE_CARD}""", {"t": today})).fetchone()
     log = await (await conn.execute(
         """select count(*) as n, count(*) filter (where grade >= 3) as good,
                   count(*) filter (where reviewed_at::date = %s) as today

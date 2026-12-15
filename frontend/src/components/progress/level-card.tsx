@@ -34,7 +34,7 @@ export function LevelCard({ progress: p }: { progress: Progress }) {
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Stat icon={Zap} value={`${p.xp_total} XP`} label={`+${p.xp_today} today`} tone="text-warn" />
           <Stat icon={Flame} value={`${p.streak_days} day${p.streak_days === 1 ? "" : "s"}`} label="streak" tone="text-orange-400" />
-          <Stat icon={Gauge} value={`${p.knowledge_score}/100`} label={p.track === "management" ? "path proven" : "AI knowledge"} tone="text-info" />
+          <Stat icon={Gauge} value={`${p.knowledge_score}/100`} label={p.track === "pm" ? "path proven" : "AI knowledge"} tone="text-info" />
           <Stat icon={Award} value={`${p.path.filter((l) => l.status === "completed").length}`} label="levels passed" tone="text-primary" />
         </div>
 
@@ -73,7 +73,7 @@ export function LevelCard({ progress: p }: { progress: Progress }) {
         </div>
         {!p.placement.taken && p.placement.available_today && (
           <p className="mt-3 text-xs text-muted-foreground">
-            {p.track === "management" ? "Already managing people?" : "Already know some AI?"} <Link href={withTrack("/exam/placement", p.track)} className="tap text-info underline-offset-4 hover:underline">Take the placement exam</Link> to skip the levels you know.
+            {p.track === "pm" ? "Already run projects?" : "Already know some AI?"} <Link href={withTrack("/exam/placement", p.track)} className="tap text-info underline-offset-4 hover:underline">Take the placement exam</Link> to skip the levels you know.
           </p>
         )}
       </div>
