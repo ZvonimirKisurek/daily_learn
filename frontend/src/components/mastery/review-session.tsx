@@ -141,7 +141,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
     return (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-2xl p-8 text-center">
         <CheckCircle2 className="mx-auto mb-3 size-10 text-primary" />
-        <p className="text-lg font-semibold">{done ? `Done: ${right} of ${done} right.` : "Nothing is due."}</p>
+        <p className="text-lg font-semibold">{done ? `Done: ${right} of ${done} right.` : "Nothing more is due today."}</p>
         <p className="mt-1 text-sm text-muted-foreground">Cards come back just before you would forget them. New ones arrive with every chapter.</p>
         {remaining > 0 && <Button className="mt-5" onClick={() => { setDone(0); setRight(0); router.refresh(); }}>Another short round ({remaining} still due) <ArrowRight /></Button>}
         <Link href="/" className="mt-5 block text-sm text-primary underline-offset-4 hover:underline">Back to today&apos;s mission</Link>
