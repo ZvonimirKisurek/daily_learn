@@ -7,7 +7,7 @@ For every briefing in the last `days` days (today included), on both tracks:
     and teach-back cards from the week's core questions (no LLM; idempotent thanks to dedupe keys);
   * AI track, UNFINISHED reading task without a primary source: one small LLM call picks one from the canon;
   * AI track, UNFINISHED code exercise without acceptance tests: the normal generation (suite + reference solution,
-    verified in the sandbox). Written exercises and the management track are left to rubric grading.
+    verified in the sandbox). Written exercises and the PM track are left to rubric grading.
 Notes, submissions and completed work are never touched.
 
 Due dates are SPREAD from today (about two days of old cards per day) instead of using the original dates: backfilling two

@@ -40,15 +40,15 @@ async function Content({ searchParams }: { searchParams: SearchParams }) {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight"><span className="gradient-text">Learning Path</span></h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {track === "management"
-              ? `From first-time team lead to C-level literacy in ${p.levels_total} levels. The tiers are job levels: each lesson teaches what that job expects you to know about, not the job itself.`
+            {track === "pm"
+              ? `From project coordinator to expert project, program and portfolio manager, then PMO lead, in ${p.levels_total} levels. The tiers are job levels and roughly follow the CAPM, PMP, PgMP and PfMP certifications.`
               : `From "What is AI?" to the ground a production ML engineer covers, in ${p.levels_total} levels.`}{" "}
             Each level: daily lessons (reading + quiz, exercise, your own memo), then an exam you must pass to move on.
           </p>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat icon={Gauge} value={`${p.knowledge_score}/100`} label={track === "management" ? "path proven" : "AI knowledge score"} tone="text-info" />
+        <Stat icon={Gauge} value={`${p.knowledge_score}/100`} label={track === "pm" ? "path proven" : "AI knowledge score"} tone="text-info" />
         <Stat icon={Zap} value={`${p.xp_total} XP`} label={`+${p.xp_today} today`} tone="text-warn" />
         <Stat icon={Flame} value={`${p.streak_days}`} label="day streak" tone="text-orange-400" />
         <Stat icon={Award} value={`${p.path.filter((l) => l.status === "completed").length}/${p.levels_total}`} label="levels passed" tone="text-primary" />

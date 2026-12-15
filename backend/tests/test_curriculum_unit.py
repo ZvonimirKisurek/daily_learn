@@ -176,17 +176,20 @@ def test_ladder_is_valid_and_streaks_and_topics_are_deterministic():
     assert levels.pass_mark(10, 80) == 8 and levels.pass_mark(4, 80) == 4 and levels.pass_mark(5, 80) == 4
 
 
-def test_management_ladder_bank_and_prompts():
-    from app.curriculum import levels, prompts_management as pm
-    lad = levels.ladder("management")
-    assert lad.levels[0].title == "From maker to manager" and lad.tier_name(lad.levels[-1].tier) == "C-Level literacy"
-    assert {lv.skill for lv in lad.levels} == {"mgmt-people", "mgmt-execution", "mgmt-strategy", "mgmt-finance", "mgmt-product-gtm",
-                                               "mgmt-operations", "mgmt-communication", "mgmt-governance"}
-    bank = levels.placement_bank("management")
+def test_pm_ladder_bank_and_prompts():
+    from app.curriculum import levels, prompts_pm as pm
+    lad = levels.ladder("pm")
+    assert lad.levels[0].title == "What a project is" and lad.tier_name(lad.levels[-1].tier) == "PMO Lead / Expert"
+    assert [lad.tier_name(t) for t in sorted(lad.tiers)][3:5] == ["Program Manager", "Portfolio Manager"]   # project -> program -> portfolio
+    assert {lv.skill for lv in lad.levels} == {"pm-foundations", "pm-planning", "pm-control", "pm-risk", "pm-agile", "pm-people",
+                                               "pm-program", "pm-portfolio"}
+    bank = levels.placement_bank("pm")
     assert {q.tier for q in bank.questions} == set(lad.tiers) and all(q.answer < len(q.options) for q in bank.questions)
-    assert any("SLA" in t for lv in lad.levels for t in lv.topics)                       # the acronyms the learner asked for are on the path
-    systems = prompts.lesson_systems("management")
-    assert systems["plan"] is pm.DAILY_PLAN_SYSTEM and "Terms to know" in systems["plan"] and "SLA = Service Level Agreement" in systems["plan"]
+    assert all(sum(q.tier == t for q in bank.questions) == 3 for t in lad.tiers)
+    assert any("critical path" in t for lv in lad.levels for t in lv.topics) and any("WSJF" in t for lv in lad.levels for t in lv.topics)
+    assert "management" not in levels.TRACKS and "management" in levels.LEGACY_TRACKS
+    systems = prompts.lesson_systems("pm")
+    assert systems["plan"] is pm.DAILY_PLAN_SYSTEM and "Terms to know" in systems["plan"] and "WBS = Work Breakdown Structure" in systems["plan"]
     assert "No code" in systems["chapter"] and prompts.lesson_systems("ai")["plan"] is prompts.DAILY_PLAN_SYSTEM
     with pytest.raises(ValueError, match="unknown track"):
         levels.ladder("cooking")

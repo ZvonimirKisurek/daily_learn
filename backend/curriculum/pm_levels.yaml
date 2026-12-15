@@ -1,0 +1,345 @@
+# The PROJECT MANAGEMENT learning path: from project coordinator to expert project, program and portfolio manager, then
+# PMO lead. Same mechanics as levels.yaml (one topic a day, a quiz that gates the exercise, a level exam that gates the
+# next level, a placement exam). Tiers are job levels, so "Level 15, Program Manager" means: you are studying what a
+# program manager is expected to know. The ladder roughly follows the PMI certifications (CAPM -> PMP -> PgMP -> PfMP)
+# and the Axelos family (PRINCE2 -> MSP -> MoP -> P3O). Every lesson defines the acronyms it uses (WBS, CPM, EVM...).
+# canon: the ONLY references a lesson may name (standards, textbooks, papers). Kept to well-known, stable works.
+pass_percent: 80
+exam_questions: 10
+exam_attempts_per_day: 3
+tiers:
+  1: Project Coordinator
+  2: Project Manager
+  3: Senior Project Manager
+  4: Program Manager
+  5: Portfolio Manager
+  6: PMO Lead / Expert
+levels:
+  # ------------------------------------------------------------------ Tier 1: Project Coordinator
+  - index: 1
+    tier: 1
+    skill: pm-foundations
+    title: "What a project is"
+    summary: "Projects versus operations, the constraints every project lives under, the lifecycles to choose from and what a project manager is actually for."
+    canon:
+      - "Project Management Institute, 'A Guide to the Project Management Body of Knowledge (PMBOK Guide)', 7th edition (2021)"
+      - "Axelos, 'Managing Successful Projects with PRINCE2', 7th edition (2023)"
+      - "ISO 21502:2020, Project, programme and portfolio management: guidance on project management"
+    topics:
+      - "Projects vs operations: temporary, unique and progressively elaborated"
+      - "The triple constraint, and why scope, time and cost are really six competing constraints"
+      - "Project lifecycles: predictive, iterative, incremental, agile and hybrid"
+      - "The project manager's role and the PMBOK principles of good delivery"
+  - index: 2
+    tier: 1
+    skill: pm-foundations
+    title: "Starting a project right"
+    summary: "The business case, the project charter and the people who can make or break the project, before any plan exists."
+    canon:
+      - "Project Management Institute, 'A Guide to the Project Management Body of Knowledge (PMBOK Guide)', 7th edition (2021)"
+      - "Axelos, 'Managing Successful Projects with PRINCE2', 7th edition (2023), the starting-up and initiating processes"
+      - "Mitchell, Agle and Wood, 'Toward a Theory of Stakeholder Identification and Salience' (Academy of Management Review, 1997)"
+    topics:
+      - "The business case: why this project, and what would make it no longer worth doing"
+      - "The project charter: authority, objectives, high-level scope and the sponsor"
+      - "Identifying stakeholders: the stakeholder register, the power/interest grid and salience"
+      - "Assumptions, constraints and the kickoff meeting"
+  - index: 3
+    tier: 1
+    skill: pm-planning
+    title: "Scope and the work breakdown structure"
+    summary: "Turning a fuzzy goal into an agreed scope and a complete tree of the work: requirements, the scope statement and the WBS."
+    canon:
+      - "Project Management Institute, 'Practice Standard for Work Breakdown Structures', 3rd edition (2019)"
+      - "Karl Wiegers and Joy Beatty, 'Software Requirements', 3rd edition (2013)"
+      - "Project Management Institute, 'A Guide to the Project Management Body of Knowledge (PMBOK Guide)', 7th edition (2021)"
+    topics:
+      - "Collecting requirements and the requirements traceability matrix"
+      - "The scope statement: in scope, out of scope and acceptance criteria"
+      - "Building a WBS: the 100% rule, work packages and the WBS dictionary"
+      - "Scope creep vs gold plating, and the scope baseline"
+  - index: 4
+    tier: 1
+    skill: pm-foundations
+    title: "The project manager's toolkit"
+    summary: "The everyday instruments of a well-run project: who does what, what could go wrong, and how everyone knows where things stand."
+    canon:
+      - "Harold Kerzner, 'Project Management: A Systems Approach to Planning, Scheduling, and Controlling'"
+      - "Axelos, 'Managing Successful Projects with PRINCE2', 7th edition (2023), the management products"
+      - "Project Management Institute, 'Process Groups: A Practice Guide' (2022)"
+    topics:
+      - "The RACI chart: responsible, accountable, consulted, informed"
+      - "The RAID log: risks, assumptions, issues and dependencies"
+      - "Status reports and RAG ratings that tell the truth"
+      - "Meeting cadence, decision logs and action tracking"
+  # ------------------------------------------------------------------ Tier 2: Project Manager
+  - index: 5
+    tier: 2
+    skill: pm-planning
+    title: "Scheduling and the critical path"
+    summary: "From a list of activities to a schedule you can defend: dependencies, the network diagram, the critical path and float."
+    canon:
+      - "Kelley and Walker, 'Critical-Path Planning and Scheduling' (Proceedings of the Eastern Joint Computer Conference, 1959)"
+      - "Project Management Institute, 'Practice Standard for Scheduling', 3rd edition (2019)"
+      - "Harold Kerzner, 'Project Management: A Systems Approach to Planning, Scheduling, and Controlling'"
+    topics:
+      - "Activities, dependencies (FS, SS, FF, SF), leads and lags"
+      - "Network diagrams and the critical path method: the forward and backward pass"
+      - "Total float and free float, and why the critical path can move"
+      - "Gantt charts, milestones and the schedule baseline"
+  - index: 6
+    tier: 2
+    skill: pm-planning
+    title: "Estimating honestly"
+    summary: "How long and how much: estimating techniques, ranges instead of single numbers, and the biases that make projects late."
+    canon:
+      - "Steve McConnell, 'Software Estimation: Demystifying the Black Art' (2006)"
+      - "Bent Flyvbjerg and Dan Gardner, 'How Big Things Get Done' (2023)"
+      - "Malcolm, Roseboom, Clark and Fazar, 'Application of a Technique for Research and Development Program Evaluation' (Operations Research, 1959), the origin of PERT"
+    topics:
+      - "Analogous, parametric and bottom-up estimating"
+      - "Three-point and PERT estimates, and estimating in ranges"
+      - "The planning fallacy and reference class forecasting"
+      - "Schedule compression: crashing and fast-tracking, and what they cost"
+  - index: 7
+    tier: 2
+    skill: pm-planning
+    title: "Cost and budget"
+    summary: "Building a budget a sponsor can approve: cost estimates, the cost baseline, reserves and funding."
+    canon:
+      - "Project Management Institute, 'A Guide to the Project Management Body of Knowledge (PMBOK Guide)', 7th edition (2021)"
+      - "AACE International, Recommended Practice 18R-97, cost estimate classification"
+      - "Harold Kerzner, 'Project Management: A Systems Approach to Planning, Scheduling, and Controlling'"
+    topics:
+      - "Cost estimates, estimate classes and the accuracy funnel"
+      - "The cost baseline, the budget and the S-curve"
+      - "Contingency reserve vs management reserve"
+      - "Funding limits, cash flow and reconciling the budget with the schedule"
+  - index: 8
+    tier: 2
+    skill: pm-control
+    title: "Earned value management"
+    summary: "The one method that tells you, in numbers, whether a project is ahead or behind and over or under budget, and where it will land."
+    canon:
+      - "Project Management Institute, 'Practice Standard for Earned Value Management', 2nd edition (2011)"
+      - "Quentin Fleming and Joel Koppelman, 'Earned Value Project Management'"
+      - "ANSI/EIA-748, the Earned Value Management Systems standard"
+    topics:
+      - "Planned value, earned value and actual cost"
+      - "Variances and indices: SV, CV, SPI and CPI"
+      - "Forecasting: EAC, ETC, VAC and TCPI"
+      - "Reading an S-curve and reporting earned value honestly"
+  # ------------------------------------------------------------------ Tier 3: Senior Project Manager
+  - index: 9
+    tier: 3
+    skill: pm-risk
+    title: "Risk management"
+    summary: "Finding, sizing and answering uncertainty: threats and opportunities, qualitative and quantitative analysis, responses."
+    canon:
+      - "Project Management Institute, 'The Standard for Risk Management in Portfolios, Programs, and Projects' (2019)"
+      - "ISO 31000:2018, Risk management: guidelines"
+      - "David Hillson, 'Effective Opportunity Management for Projects' (2004)"
+    topics:
+      - "Identifying risks and writing a risk register (cause, event, effect)"
+      - "Qualitative analysis: the probability-impact matrix"
+      - "Quantitative analysis: expected monetary value, decision trees and Monte Carlo"
+      - "Responses to threats and opportunities, owners and contingency"
+  - index: 10
+    tier: 3
+    skill: pm-control
+    title: "Quality and change control"
+    summary: "Delivering what was promised at the agreed quality, and changing the plan without losing control of it."
+    canon:
+      - "W. Edwards Deming, 'Out of the Crisis' (1986)"
+      - "Joseph Juran, 'Juran's Quality Handbook'"
+      - "Project Management Institute, 'A Guide to the Project Management Body of Knowledge (PMBOK Guide)', 7th edition (2021)"
+    topics:
+      - "Quality planning, quality assurance vs quality control"
+      - "The cost of quality: prevention, appraisal and failure costs"
+      - "Integrated change control and the change control board"
+      - "Configuration management and baselines"
+  - index: 11
+    tier: 3
+    skill: pm-risk
+    title: "Procurement and contracts"
+    summary: "Buying part of the project from others: make-or-buy, contract types, choosing vendors and managing them."
+    canon:
+      - "Project Management Institute, 'A Guide to the Project Management Body of Knowledge (PMBOK Guide)', 7th edition (2021)"
+      - "Roger Fisher and William Ury, 'Getting to Yes' (1981)"
+      - "Harold Kerzner, 'Project Management: A Systems Approach to Planning, Scheduling, and Controlling'"
+    topics:
+      - "Make-or-buy decisions and the statement of work"
+      - "Contract types: fixed price, time and materials, cost-reimbursable, and who carries the risk"
+      - "Selecting vendors: RFI, RFP, evaluation criteria and weighted scoring"
+      - "Managing vendors: performance, claims, disputes and contract closure"
+  - index: 12
+    tier: 3
+    skill: pm-agile
+    title: "Agile delivery"
+    summary: "Delivering in small increments: Scrum, Kanban and the metrics that make agile work forecastable."
+    canon:
+      - "Ken Schwaber and Jeff Sutherland, 'The Scrum Guide' (2020)"
+      - "David J. Anderson, 'Kanban: Successful Evolutionary Change for Your Technology Business' (2010)"
+      - "Project Management Institute and Agile Alliance, 'Agile Practice Guide' (2017)"
+    topics:
+      - "Scrum: roles, events and artifacts, and the project manager's place in it"
+      - "Kanban and flow: WIP limits, cycle time and Little's law"
+      - "Velocity, burn-down and burn-up charts, and release forecasting"
+      - "User stories, backlog refinement and the definition of done"
+  - index: 13
+    tier: 3
+    skill: pm-agile
+    title: "Hybrid delivery"
+    summary: "Real projects mix plans and sprints: choosing the approach, combining them and scaling beyond one team."
+    canon:
+      - "Project Management Institute and Agile Alliance, 'Agile Practice Guide' (2017)"
+      - "Scaled Agile, Inc., 'SAFe (Scaled Agile Framework)', the essential configuration"
+      - "Barry Boehm and Richard Turner, 'Balancing Agility and Discipline' (2003)"
+    topics:
+      - "Choosing a delivery approach: the factors that favour predictive or adaptive"
+      - "Hybrid models: agile delivery inside a stage-gated plan"
+      - "Coordinating several teams: dependencies, Scrum of Scrums and big-room planning"
+      - "Governance and reporting for agile work to a predictive organisation"
+  - index: 14
+    tier: 3
+    skill: pm-people
+    title: "Stakeholders and the project team"
+    summary: "Projects are delivered by people: engaging stakeholders, communicating, and leading a team you often do not manage."
+    canon:
+      - "Bruce Tuckman, 'Developmental Sequence in Small Groups' (Psychological Bulletin, 1965)"
+      - "Patrick Lencioni, 'The Five Dysfunctions of a Team' (2002)"
+      - "Project Management Institute, 'A Guide to the Project Management Body of Knowledge (PMBOK Guide)', 7th edition (2021)"
+    topics:
+      - "The stakeholder engagement plan: from unaware to leading"
+      - "The communication plan and communication channels, n(n-1)/2"
+      - "Team development, conflict resolution and leading without authority"
+      - "Managing the sponsor, escalation and closing a project well"
+  # ------------------------------------------------------------------ Tier 4: Program Manager
+  - index: 15
+    tier: 4
+    skill: pm-program
+    title: "What a program is"
+    summary: "Why some outcomes need many coordinated projects, and how a program differs from a big project."
+    canon:
+      - "Project Management Institute, 'The Standard for Program Management', 4th edition (2017)"
+      - "Axelos, 'Managing Successful Programmes (MSP)', 5th edition (2020)"
+      - "Michel Thiry, 'Program Management' (Gower)"
+    topics:
+      - "Projects, programs and portfolios: the differences that matter"
+      - "The program lifecycle: definition, delivery and closure"
+      - "Program roles: sponsor, senior responsible owner, program manager and business change manager"
+      - "The program mandate, vision and blueprint"
+  - index: 16
+    tier: 4
+    skill: pm-program
+    title: "Benefits realisation"
+    summary: "Programs exist to deliver benefits, not outputs: identifying, mapping, measuring and sustaining them."
+    canon:
+      - "John Ward and Elizabeth Daniel, 'Benefits Management: How to Increase the Business Value of Your IT Projects'"
+      - "Axelos, 'Managing Successful Programmes (MSP)', 5th edition (2020), the benefits theme"
+      - "Project Management Institute, 'The Standard for Program Management', 4th edition (2017)"
+    topics:
+      - "Outputs, capabilities, outcomes and benefits"
+      - "Benefits maps and the benefits register"
+      - "Measuring benefits: baselines, KPIs and dis-benefits"
+      - "Transition and sustaining benefits after the projects end"
+  - index: 17
+    tier: 4
+    skill: pm-program
+    title: "Program governance and dependencies"
+    summary: "Steering many projects as one: governance boards, stage gates, interdependencies and the integrated roadmap."
+    canon:
+      - "Project Management Institute, 'The Standard for Program Management', 4th edition (2017)"
+      - "Axelos, 'Managing Successful Programmes (MSP)', 5th edition (2020), the organisation and decisions themes"
+      - "ISO 21503:2022, Project, programme and portfolio management: guidance on programme management"
+    topics:
+      - "Program governance: boards, stage gates and decision rights"
+      - "Managing interdependencies between projects"
+      - "The integrated program roadmap and tranches"
+      - "Program-level risks and issues: aggregation and escalation"
+  - index: 18
+    tier: 4
+    skill: pm-program
+    title: "Program finance and stakeholders at scale"
+    summary: "Funding a program, controlling its money across projects, and keeping hundreds of stakeholders aligned."
+    canon:
+      - "Project Management Institute, 'The Standard for Program Management', 4th edition (2017)"
+      - "Axelos, 'Managing Successful Programmes (MSP)', 5th edition (2020)"
+      - "John Kotter, 'Leading Change' (1996)"
+    topics:
+      - "The program business case and funding by tranche"
+      - "Program financial control: budgets, reserves and benefits vs cost"
+      - "Stakeholder engagement and communication across a program"
+      - "Organisational change inside a program: readiness and adoption"
+  # ------------------------------------------------------------------ Tier 5: Portfolio Manager
+  - index: 19
+    tier: 5
+    skill: pm-portfolio
+    title: "Portfolio strategy and selection"
+    summary: "Doing the right projects: linking work to strategy and choosing what enters the portfolio."
+    canon:
+      - "Project Management Institute, 'The Standard for Portfolio Management', 4th edition (2017)"
+      - "Axelos, 'Management of Portfolios (MoP)' (2011)"
+      - "Robert Cooper, Scott Edgett and Elko Kleinschmidt, 'Portfolio Management for New Products'"
+    topics:
+      - "What a portfolio is, and portfolio vs program management"
+      - "Strategic alignment: categories, strategic buckets and the portfolio roadmap"
+      - "Selection criteria and weighted scoring models"
+      - "Financial selection: NPV, IRR, payback and their traps"
+  - index: 20
+    tier: 5
+    skill: pm-portfolio
+    title: "Prioritisation, capacity and balance"
+    summary: "Fitting the most value into limited people and money, and having the courage to stop work."
+    canon:
+      - "Donald Reinertsen, 'The Principles of Product Development Flow' (2009)"
+      - "Harry Markowitz, 'Portfolio Selection' (Journal of Finance, 1952)"
+      - "Project Management Institute, 'The Standard for Portfolio Management', 4th edition (2017)"
+    topics:
+      - "Cost of delay and WSJF (weighted shortest job first)"
+      - "Capacity and resource planning across the portfolio"
+      - "Balancing the portfolio: risk, return, horizon and the efficient frontier"
+      - "Killing and pausing projects: sunk cost and kill criteria"
+  - index: 21
+    tier: 5
+    skill: pm-portfolio
+    title: "Portfolio governance and value"
+    summary: "Running the portfolio as a management system: reviews, performance, value and lean portfolio management."
+    canon:
+      - "Project Management Institute, 'The Standard for Portfolio Management', 4th edition (2017)"
+      - "Axelos, 'Management of Portfolios (MoP)' (2011)"
+      - "Scaled Agile, Inc., 'SAFe (Scaled Agile Framework)', Lean Portfolio Management"
+    topics:
+      - "Portfolio governance: the investment committee and the review cycle"
+      - "Portfolio performance: dashboards and leading vs lagging indicators"
+      - "Value management: realised benefits across the portfolio"
+      - "Lean portfolio management: funding value streams instead of projects"
+  # ------------------------------------------------------------------ Tier 6: PMO Lead / Expert
+  - index: 22
+    tier: 6
+    skill: pm-portfolio
+    title: "Building and running a PMO"
+    summary: "The project management office: what kinds exist, which services earn their keep, and how to prove its value."
+    canon:
+      - "Brian Hobbs, 'The Multi-Project PMO: A Global Analysis of the Current State of Practice' (PMI, 2007)"
+      - "Axelos, 'Portfolio, Programme and Project Offices (P3O)' (2013)"
+      - "Project Management Institute, 'The Standard for Portfolio Management', 4th edition (2017)"
+    topics:
+      - "PMO types: supportive, controlling and directive"
+      - "PMO services: standards, reporting, resource management and assurance"
+      - "The enterprise PMO and its link to strategy"
+      - "Measuring and proving the PMO's value"
+  - index: 23
+    tier: 6
+    skill: pm-portfolio
+    title: "Mastery: maturity and transformation"
+    summary: "Raising an organisation's delivery capability: maturity models, change at scale and where the profession is going."
+    canon:
+      - "Axelos, 'P3M3: Portfolio, Programme and Project Management Maturity Model'"
+      - "John Kotter, 'Leading Change' (1996)"
+      - "Bent Flyvbjerg and Dan Gardner, 'How Big Things Get Done' (2023)"
+    topics:
+      - "Maturity models: P3M3 and organisational project management"
+      - "Leading a delivery transformation: change management at scale"
+      - "Data and AI in project, program and portfolio management"
+      - "The expert's path: PMP, PgMP and PfMP, and the judgement behind them"

@@ -1,0 +1,173 @@
+# Project Management placement exam: 3 questions per tier (job level), easiest first. Same rules as placement.yaml:
+# a tier is KNOWN with at least `tier_pass` right; you start at the first level of the first tier you do not know.
+# Written by hand (no AI involved); every answer follows the PMI standards and PRINCE2/MSP usage.
+tier_pass: 2
+questions:
+  # Tier 1: Project Coordinator
+  - tier: 1
+    question: "Which of these is a project rather than ongoing operations?"
+    options:
+      - "Running the monthly payroll"
+      - "Answering customer support tickets every day"
+      - "Moving the company's servers to a new data centre by June"
+      - "Keeping the office network running"
+    answer: 2
+    explanation: "A project is temporary (it has a defined end) and creates a unique result. The migration ends when the servers have moved; the others repeat indefinitely."
+  - tier: 1
+    question: "What does the project charter do?"
+    options:
+      - "It lists every task with its start and end date"
+      - "It formally authorises the project and gives the project manager authority to use resources"
+      - "It records every risk and its response"
+      - "It is the contract with the main supplier"
+    answer: 1
+    explanation: "The charter, issued by the sponsor, says the project exists, why, its high-level scope and objectives, and names the project manager and their authority. The task list is the schedule."
+  - tier: 1
+    question: "In a RACI chart, how many people should be 'Accountable' for one deliverable?"
+    options:
+      - "Exactly one"
+      - "At least two, so there is a backup"
+      - "Everyone who works on it"
+      - "None; accountability belongs to the whole team"
+    answer: 0
+    explanation: "Accountable means the single person who signs off and answers for the result. Several 'A's mean nobody is really accountable. Many people can be Responsible (doing the work)."
+  # Tier 2: Project Manager
+  - tier: 2
+    question: "Activity B has a total float of 0 days and activity C has a total float of 4 days. What does that tell you?"
+    options:
+      - "C is more important than B"
+      - "B is on the critical path; C can slip up to 4 days without delaying the project end date"
+      - "B has already finished and C has 4 days of work left"
+      - "Both activities can slip by 4 days"
+    answer: 1
+    explanation: "Total float is how long an activity can slip without moving the project finish. Zero float means it is on the critical path, so any delay to B delays the project."
+  - tier: 2
+    question: "A task's estimates are optimistic 4 days, most likely 7 days and pessimistic 16 days. What is the PERT (beta) estimate?"
+    options:
+      - "7 days"
+      - "9 days"
+      - "8 days"
+      - "16 days"
+    answer: 2
+    explanation: "PERT = (O + 4M + P) / 6 = (4 + 28 + 16) / 6 = 48 / 6 = 8 days. The simple triangular average would be (4 + 7 + 16) / 3 = 9."
+  - tier: 2
+    question: "Your project has EV = 80,000, AC = 100,000 and PV = 90,000. What is the situation?"
+    options:
+      - "Behind schedule and over budget"
+      - "Ahead of schedule and under budget"
+      - "Behind schedule but under budget"
+      - "Ahead of schedule but over budget"
+    answer: 0
+    explanation: "CPI = EV / AC = 0.8 (each euro spent earns 80 cents of planned work: over budget). SPI = EV / PV = 0.89 (less work done than planned: behind schedule)."
+  # Tier 3: Senior Project Manager
+  - tier: 3
+    question: "A risk has a 20% probability and would cost 50,000 if it happens. A mitigation costs 6,000 and cuts the probability to 5%. Is the mitigation worth it on expected value alone?"
+    options:
+      - "No: 6,000 is more than the 2,500 the risk now costs"
+      - "Yes: expected loss falls from 10,000 to 2,500, a saving of 7,500 for 6,000"
+      - "No: a risk under 50% probability should simply be accepted"
+      - "Yes, because every identified risk must be mitigated"
+    answer: 1
+    explanation: "EMV before = 0.20 x 50,000 = 10,000; after = 0.05 x 50,000 = 2,500. The mitigation buys a 7,500 reduction for 6,000, so it pays off on expected value."
+  - tier: 3
+    question: "The buyer wants the seller to carry most of the cost risk, and the scope is well defined. Which contract type fits best?"
+    options:
+      - "Cost plus percentage of cost"
+      - "Time and materials"
+      - "Cost plus fixed fee"
+      - "Firm fixed price"
+    answer: 3
+    explanation: "Under a firm fixed price the seller absorbs overruns, which is reasonable only when the scope is clear. Cost-reimbursable and T&M contracts leave the cost risk with the buyer."
+  - tier: 3
+    question: "A team of 8 people grows to 12. How many more communication channels are there?"
+    options:
+      - "4"
+      - "38"
+      - "28"
+      - "66"
+    answer: 1
+    explanation: "Channels = n(n - 1) / 2. Eight people: 8 x 7 / 2 = 28. Twelve people: 12 x 11 / 2 = 66. That is 38 more, which is why adding people adds coordination cost faster than capacity."
+  # Tier 4: Program Manager
+  - tier: 4
+    question: "What best distinguishes a program from a large project?"
+    options:
+      - "A program has a bigger budget"
+      - "A program always lasts longer than two years"
+      - "A program coordinates related projects to deliver benefits that none of them could deliver alone"
+      - "A program uses agile methods and a project does not"
+    answer: 2
+    explanation: "A program exists for benefits that need several related projects and change activities managed together. Size and duration do not define it."
+  - tier: 4
+    question: "Halfway through a program, a new CRM system has been delivered on time and on budget, but sales productivity, the target benefit, has not moved. What should the program manager do first?"
+    options:
+      - "Close the program: the output was delivered"
+      - "Ask for a bigger budget to build more CRM features"
+      - "Report the program as green because the project succeeded"
+      - "Investigate adoption and the business change needed to turn the new capability into the benefit"
+    answer: 3
+    explanation: "Outputs only create capabilities; benefits come when the business changes how it works. Benefits realisation, including adoption and transition, is the program's job."
+  - tier: 4
+    question: "In MSP, what is a 'tranche'?"
+    options:
+      - "A group of projects and changes that together deliver a step change in capability, ending at a review point"
+      - "A payment to a supplier"
+      - "A single work package inside a project"
+      - "The program's contingency reserve"
+    answer: 0
+    explanation: "A tranche is a block of the program that delivers a new set of capabilities, followed by a review where the program can be continued, re-planned or stopped."
+  # Tier 5: Portfolio Manager
+  - tier: 5
+    question: "Two candidate projects each cost 1 million today. A returns 1.5 million in year 5. B returns 400,000 a year for 4 years. At a 10% discount rate, which has the higher NPV?"
+    options:
+      - "A, because 1.5 million is more than 1.6 million discounted"
+      - "B: about +268,000, against about -69,000 for A"
+      - "They are equal"
+      - "A: about +500,000, against about +600,000 for B"
+    answer: 1
+    explanation: "A: 1,500,000 / 1.1^5 = 931,000, minus 1,000,000 = about -69,000. B: 400,000 x 3.170 (the 4-year annuity factor at 10%) = 1,268,000, minus 1,000,000 = about +268,000."
+  - tier: 5
+    question: "Using WSJF (weighted shortest job first), which item goes first? X: cost of delay 20, job size 10. Y: cost of delay 12, job size 3. Z: cost of delay 30, job size 20."
+    options:
+      - "Z, because it has the highest cost of delay"
+      - "X, because it is in the middle"
+      - "Y, because cost of delay divided by size is highest (4.0)"
+      - "Z, because large jobs should start first"
+    answer: 2
+    explanation: "WSJF = cost of delay / job size: X = 2.0, Y = 4.0, Z = 1.5. Doing the small, valuable job first delivers the most value per unit of time."
+  - tier: 5
+    question: "A project in the portfolio is 70% spent, its business case no longer holds, and finishing it would cost more than the value it can now return. What is the right portfolio decision?"
+    options:
+      - "Finish it, because 70% has already been spent"
+      - "Pause it until the business case improves on its own"
+      - "Move it to another portfolio"
+      - "Stop it and redeploy the people and money; past spend is a sunk cost"
+    answer: 3
+    explanation: "Decisions look forward: only future costs and future value count. The money already spent is gone whatever you decide (the sunk-cost fallacy)."
+  # Tier 6: PMO Lead / Expert
+  - tier: 6
+    question: "Which kind of PMO has the most control, directly managing projects and project managers?"
+    options:
+      - "A directive PMO"
+      - "A supportive PMO"
+      - "A controlling PMO"
+      - "A virtual PMO"
+    answer: 0
+    explanation: "PMI distinguishes supportive (templates and advice: low control), controlling (requires compliance with standards: moderate) and directive (manages the projects itself: high control)."
+  - tier: 6
+    question: "A new PMO's executives say it 'only produces reports'. What is the most convincing way to show its value?"
+    options:
+      - "Produce more detailed reports"
+      - "Count the templates it has written"
+      - "Tie its services to outcomes executives care about: predictability, benefits realised and better portfolio decisions"
+      - "Ask every project manager to rate the PMO"
+    answer: 2
+    explanation: "PMOs that survive are judged on business results such as on-time delivery, benefits achieved and resources moved to the best work, not on activity or artefacts."
+  - tier: 6
+    question: "What does a maturity model such as P3M3 assess?"
+    options:
+      - "How old the organisation's projects are"
+      - "How capable and consistent the organisation's portfolio, program and project management practices are, by level"
+      - "Whether the project manager holds a certification"
+      - "How mature the product is in its market"
+    answer: 1
+    explanation: "P3M3 rates an organisation's capability in portfolio, program and project management on five levels, from awareness to optimised, to target improvement."

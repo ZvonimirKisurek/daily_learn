@@ -45,7 +45,7 @@ async function FeedContent({ searchParams }: { searchParams: SearchParams }) {
   const match = one(sp.match);
   const track = parseTrack(sp.track);
   const params = {
-    track: track === "management" ? track : undefined,  // kept in every filter link, so switching filters never drops the track
+    track: track === "pm" ? track : undefined,  // kept in every filter link, so switching filters never drops the track
     category: category && CATEGORIES.includes(category) ? category : undefined,
     skill: skill && /^[a-z0-9-]{1,40}$/.test(skill) ? skill : undefined,
     sort: sort === "relevance" || sort === "recent" ? sort : undefined,  // no sort = "For you" (matched to your level)

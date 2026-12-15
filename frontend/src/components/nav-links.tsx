@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bitcoin, BrainCircuit, CalendarCheck2, CalendarDays, Code2, Gauge, Newspaper, Route, Sigma } from "lucide-react";
+import { Bitcoin, BrainCircuit, Calculator, CalendarCheck2, CalendarDays, Code2, Gauge, Newspaper, Route, Sigma } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // `mobile: false` = top bar only. On phones, Katas, Math and Retro are reached from the dashboard's mastery tiles, so the
@@ -13,6 +13,7 @@ const LINKS = [
   { href: "/review", label: "Review", short: "Review", icon: BrainCircuit, mobile: true },
   { href: "/katas", label: "Code katas", short: "Katas", icon: Code2, mobile: false },
   { href: "/math", label: "Math", short: "Math", icon: Sigma, mobile: false },
+  { href: "/pm-drill", label: "PM drill", short: "PM drill", icon: Calculator, mobile: false },
   { href: "/retro", label: "Retro", short: "Retro", icon: CalendarCheck2, mobile: false },
   { href: "/feed", label: "Intelligence Feed", short: "Feed", icon: Newspaper, mobile: true },
   { href: "/calendar", label: "Calendar", short: "Calendar", icon: CalendarDays, mobile: true },
@@ -23,7 +24,7 @@ function isActive(href: string, pathname: string): boolean {
   // A past day (/day/2026-10-28) is part of the Calendar section, so the Calendar tab stays lit there.
   if (href === "/") return pathname === "/";
   if (href === "/calendar") return pathname.startsWith("/calendar") || pathname.startsWith("/day/");
-  if (href === "/path") return pathname.startsWith("/path") || pathname.startsWith("/exam");
+  if (href === "/path") return pathname === "/path" || pathname.startsWith("/path/") || pathname.startsWith("/paths") || pathname.startsWith("/exam");
   return pathname.startsWith(href);
 }
 

@@ -155,7 +155,7 @@ export function MissionBoard({ briefing, heading = "Today's Lesson", archived = 
                       {t.kind === "reading" && <ReadingSummary r={p.morning_reading} task={t} />}
                       {t.kind === "hands_on" && <HandsOnSummary h={p.hands_on_task} task={t} />}
                       {t.kind === "insight" && (isMemo
-                        ? <MemoForm m={p.market_insight} task={t} locked={lockReason(t)} management={lesson?.track === "management"} />
+                        ? <MemoForm m={p.market_insight} task={t} locked={lockReason(t)} management={lesson?.track === "pm"} />
                         : <InsightBody m={p.market_insight} />)}
                     </div>
                   </motion.div>

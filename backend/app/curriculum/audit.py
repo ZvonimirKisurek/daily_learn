@@ -30,7 +30,7 @@ CHECKLISTS = {
     "rubric": ["each criterion is observable in a submission", "must-pass criteria are really essential",
                "a weak answer would fail it, a strong one pass", "nothing important is missing"],
     "reading": ["no false statements (list them in notes)", "worked examples and numbers are correct", "every term is defined",
-                "the lecture-hall sentence matches the source", "management: nothing legal/HR/financial presented as universal"],
+                "the lecture-hall sentence matches the source", "project management: nothing legal/contractual/financial presented as universal"],
     "code_task": ["the spec is unambiguous", "tests check behaviour, not one implementation", "the reference solution is correct",
                   "it fits in the stated time"],
 }

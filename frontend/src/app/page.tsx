@@ -8,13 +8,14 @@ import { CommandCenterSkeleton } from "@/components/mission/skeletons";
 import { WeeklyThemeCard } from "@/components/mission/weekly-theme-card";
 import { LevelCard } from "@/components/progress/level-card";
 import { SkillProgress } from "@/components/skills/skill-progress";
-import { attempt, getMastery, getNext, getProgress } from "@/lib/api";
-import { TRACK_LABEL, TRACK_SHORT, TRACKS, type Track } from "@/lib/tracks";
+import Link from "next/link";
+import { attempt, getMastery, getNext, getPaths, getProgress } from "@/lib/api";
+import { TRACK_ACCENT, TRACK_LABEL, TRACK_SHORT, TRACKS, type Track } from "@/lib/tracks";
 import type { NextLesson, Progress } from "@/lib/types";
 import { cn, longDate } from "@/lib/utils";
 
 /**
- * The Command Center: BOTH tracks, each at the lesson where you stopped. Lessons go in order: the oldest unfinished
+ * The Command Center: every path the learner takes (/paths), each at the lesson where you stopped. Lessons go in order: the oldest unfinished
  * day comes first, and today's lesson appears only once every earlier one is finished (/api/next).
  *   - This page and <CommandCenter> are Server Components: they call the API on the server (token stays secret,
  *     no client waterfall), and their output is HTML streamed to the browser.
@@ -30,27 +31,34 @@ export default function Page() {
 }
 
 async function CommandCenter() {
-  // five requests in parallel; the mastery summary is optional (the page still works if it fails)
+  // which paths the learner takes (falls back to all of them if the API is older), then each path's lesson + progress
+  const [paths] = await attempt(getPaths());
+  const tracks: Track[] = paths ? paths.filter((p) => p.active).map((p) => p.track) : TRACKS;
   const [[data, err], [mastery]] = await Promise.all([
-    attempt(Promise.all([getNext("ai"), getNext("management"), getProgress("ai"), getProgress("management")])), attempt(getMastery())]);
+    attempt(Promise.all(tracks.map((t) => Promise.all([getNext(t), getProgress(t)])))), attempt(getMastery())]);
   if (!data) return <ApiProblem error={err} />;
-  const [ai, mgmt, pAi, pMgmt] = data;
+  const ai = data[0][0];  // any path's /next carries the date, the skills and (on the AI path) the weekly theme
+  const theme = data.find((_, i) => tracks[i] === "ai")?.[0].weekly_theme;
   return (
     <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
       <div className="space-y-12">
         <div className="space-y-6">
-          <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{longDate(ai.today)}</p>
+          <p className="flex flex-wrap items-baseline justify-between gap-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
+            <span>{longDate(ai.today)}</span>
+            <Link href="/paths" className="tap normal-case tracking-normal underline-offset-4 hover:text-foreground hover:underline">
+              Your paths: {tracks.map((t) => TRACK_SHORT[t]).join(" + ")} · change
+            </Link>
+          </p>
           {mastery && <MasteryCard m={mastery} />}
         </div>
-        <TrackLesson track="ai" next={ai} progress={pAi} />
-        <TrackLesson track="management" next={mgmt} progress={pMgmt} />
-        {ai.weekly_theme && <WeeklyThemeCard weekly={ai.weekly_theme} today={ai.today} />}
+        {tracks.map((t, i) => <TrackLesson key={t} track={t} next={data[i][0]} progress={data[i][1]} />)}
+        {theme && <WeeklyThemeCard weekly={theme} today={ai.today} />}
       </div>
       {/* One skill graph per track */}
       <aside className="space-y-6 lg:self-start">
-        {TRACKS.map((t) => (
+        {tracks.map((t) => (
           <SkillProgress key={t} skills={ai.skills.filter((s) => s.track === t)} title={`${TRACK_SHORT[t]} skill matrix`}
-            accent={t === "management" ? "#fbbf24" : "var(--primary)"} />
+            accent={TRACK_ACCENT[t]} />
         ))}
       </aside>
     </div>
@@ -62,7 +70,7 @@ function TrackLesson({ track, next, progress }: { track: Track; next: NextLesson
   return (
     <section className="space-y-5" aria-label={TRACK_LABEL[track]}>
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/[0.07] pb-2">
-        <h2 className={cn("text-lg font-semibold tracking-tight", track === "management" ? "text-amber-200" : "text-primary")}>{TRACK_LABEL[track]}</h2>
+        <h2 className={cn("text-lg font-semibold tracking-tight", track === "pm" ? "text-amber-200" : "text-primary")}>{TRACK_LABEL[track]}</h2>
         <span className="font-mono text-[11px] text-muted-foreground">
           {next.mode === "continue" ? `continuing where you stopped${behind > 1 ? ` · ${behind} lessons to catch up` : ""}` : "up to date"}
         </span>

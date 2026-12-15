@@ -2,12 +2,12 @@
 
 import { refresh } from "next/cache";
 import {
-  adviseBitcoinBet, answerMath, postAuditReview, ApiError, checkBitcoinBet, answerReviewQuiz, checkReview, completeTask, getReviewQuiz, getReviewReference, getTask, gradeReview, pulseBitcoin,
+  adviseBitcoinBet, answerMath, answerPmDrill, setPath, postAuditReview, ApiError, checkBitcoinBet, answerReviewQuiz, checkReview, completeTask, getReviewQuiz, getReviewReference, getTask, gradeReview, pulseBitcoin,
   putRetro, debugKata, revealKata, submitKata, queueBitcoin, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult,
+  AuditReviewInput, BetAdvice, BetCheck, BetInput, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, LearningPath, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -278,6 +278,31 @@ export async function answerMathAction(day: string, idx: number, answer: string)
   try {
     const data = await answerMath(day, idx, answer.trim().slice(0, 60));
     refresh();  // the drill header and the dashboard tile re-render; each problem card keeps its own client state
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+export async function answerPmDrillAction(day: string, idx: number, answer: string): Promise<ActionResult<MathAnswer>> {
+  if (!DATE.test(day) || !Number.isInteger(idx) || idx < 0 || idx > 9) return { ok: false, error: "Invalid problem" };
+  if (!answer.trim()) return { ok: false, error: "Enter a number." };
+  try {
+    const data = await answerPmDrill(day, idx, answer.trim().slice(0, 60));
+    refresh();
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+/** Take or drop a learning path. The API refuses to drop the last active one. */
+export async function setPathAction(track: string, active: boolean): Promise<ActionResult<LearningPath[]>> {
+  const t = parseTrack(track);
+  if (t !== track) return { ok: false, error: "Unknown path" };
+  try {
+    const data = await setPath(t, active);
+    refresh();
     return { ok: true, data };
   } catch (e) {
     return { ok: false, error: message(e) };

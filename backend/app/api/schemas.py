@@ -413,7 +413,7 @@ class ProgressOut(BaseModel):
 
 class ExamStartIn(BaseModel):
     kind: Literal["placement", "level"]
-    track: Literal["ai", "management"] = "ai"
+    track: Literal["ai", "pm"] = "ai"
 
 
 class ExamOut(BaseModel):
@@ -667,6 +667,7 @@ class ReviewCardOut(BaseModel):
     week_start: date | None
     last_reviewed_at: datetime | None
     has_reference: bool
+    track: str | None = None  # the learning path of the card's skill
 
 
 class ReviewReferenceOut(BaseModel):

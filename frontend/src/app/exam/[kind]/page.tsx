@@ -37,8 +37,8 @@ async function Content({ params, searchParams }: Props) {
         {!p.placement.available_today ? <Blocked track={track} text="You already took the placement exam today. You can retake it tomorrow." /> : (
           <ExamRunner kind="placement" track={track} intro={
             <div className="space-y-2 text-sm leading-relaxed">
-              <p className="text-base font-medium">{track === "management" ? "How much management and business do you already know?" : "How much AI and machine learning do you already know?"}</p>
-              <p className="text-muted-foreground">18 questions, {track === "management" ? "from team lead to C-level topics" : "from \"What is AI?\" to expert topics"}, 3 per tier. Answer honestly; guessing only places you on lessons that are too hard.</p>
+              <p className="text-base font-medium">{track === "pm" ? "How much project, program and portfolio management do you already know?" : "How much AI and machine learning do you already know?"}</p>
+              <p className="text-muted-foreground">18 questions, {track === "pm" ? "from project coordinator to PMO lead topics" : "from \"What is AI?\" to expert topics"}, 3 per tier. Answer honestly; guessing only places you on lessons that are too hard.</p>
               <p className="text-muted-foreground">Get at least 2 of 3 right in a tier and that tier is skipped. You start at the first tier you do not know yet. It can only move you up (you are on Level {p.level.index} now).</p>
             </div>
           } />

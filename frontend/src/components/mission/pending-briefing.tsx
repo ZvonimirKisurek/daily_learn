@@ -39,10 +39,10 @@ export function PendingBriefing({ track = "ai" }: { track?: Track }) {
   return (
     <div className="rounded-lg border border-dashed p-8 text-center">
       <Sparkles className="mx-auto mb-3 size-6 text-primary" />
-      <h2 className="text-lg font-semibold">Today&apos;s {track === "management" ? "management lesson" : "lesson"} isn&apos;t ready yet</h2>
+      <h2 className="text-lg font-semibold">Today&apos;s {track === "pm" ? "Project Management lesson" : "lesson"} isn&apos;t ready yet</h2>
       <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
         It&apos;s generated every morning from the latest articles and your current level. You can also generate it now.
-        {track === "management" && " The first time, the management sources must have been ingested (it runs every 6 hours)."}
+        {track === "pm" && " The first time, the Project Management sources must have been ingested (it runs every 6 hours)."}
       </p>
       {phase === "queued" ? (
         <p className="mt-4 inline-flex items-center gap-2 text-sm text-muted-foreground" role="status">

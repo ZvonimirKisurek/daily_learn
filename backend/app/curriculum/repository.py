@@ -68,6 +68,18 @@ def save_weekly_theme(week_start: date, payload: dict, replace: bool = False) ->
     return str(row["id"])
 
 
+def path_active(track: str) -> bool:
+    """Whether the learner takes this path (table learner_paths). True when the table or the row does not exist yet, so
+    an old database keeps generating lessons as before."""
+    with get_pool().connection() as conn:
+        try:
+            with conn.transaction():
+                row = conn.execute("select active from learner_paths where track = %s", (track,)).fetchone()
+        except Exception:  # noqa: BLE001 - the table arrives with migration 30
+            return True
+    return True if row is None else bool(row["active"])
+
+
 def get_briefing(day: date, track: str = "ai") -> dict | None:
     with get_pool().connection() as conn:
         return conn.execute("select * from daily_briefings where day=%s and track=%s", (day, track)).fetchone()

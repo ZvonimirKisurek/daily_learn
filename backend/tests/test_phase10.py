@@ -549,11 +549,11 @@ def test_pytest_is_a_runtime_dependency_so_the_production_image_can_verify_suite
 
 # ================================================================================ daily_learn specifics: tracks + quiz
 @pytest.mark.integration
-async def test_management_lessons_get_no_primary_source_and_no_acceptance_tests(client, db):
-    from tests.test_api import generate_management_today
+async def test_pm_lessons_get_no_primary_source_and_no_acceptance_tests(client, db):
+    from tests.test_api import generate_pm_today
 
     seed_articles()
-    out = generate_management_today()
+    out = generate_pm_today()
     assert out["payload"]["morning_reading"]["primary_source"] is None           # the canon is AI-only
     assert _sql(db, "select acceptance_tests from daily_tasks where kind='hands_on'")[0][0] is None  # written exercise: rubric only
     assert len(_sql(db, "select 1 from review_cards where source='chapter'")) == 4  # but the quiz still becomes review cards
