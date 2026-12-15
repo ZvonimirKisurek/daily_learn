@@ -161,7 +161,7 @@ def generate_daily_briefing(
     *, day: date | None = None, force: bool = False, dry_run: bool = False,
     llm: StructuredLLM | None = None, embedder=None, repo=repository, settings: Settings | None = None, track: str = "ai",
 ) -> dict:
-    """The daily lesson of one TRACK ('ai' or 'management'). The lesson follows that track's learning path: the learner's
+    """The daily lesson of one TRACK ('ai' or 'pm'). The lesson follows that track's learning path: the learner's
     current level fixes the topic, the skill and how simply everything is explained. Only the AI track has a weekly theme."""
     settings = settings or get_settings()
     levels.check_track(track)
@@ -192,7 +192,7 @@ def generate_daily_briefing(
     sources = canon.for_skill(lesson["skill"], difficulty=2, exclude=repo.used_source_ids()) if track == "ai" else []
     user = prompts.build_daily_plan_prompt(day, lesson, skills, articles, repo.recent_work(day, track=track), settings.candidate_window_days,
                                            sources=sources, signals=repo.learner_signals(day))
-    if track == "management" and settings.fictional_scenarios:
+    if track != "ai" and settings.fictional_scenarios:
         user += ("\n\n<constraint>Set the exercise in a FICTIONAL company you describe in a few sentences (team, numbers, "
                  "the decision). Do not ask about the learner's own company, team or colleagues.</constraint>")
     if settings.learner_memo:
@@ -213,7 +213,7 @@ def generate_daily_briefing(
                         grounding=grounding, temperature=settings.temp_daily)
     reading, hands_on, insight = plan.reading, plan.hands_on_task, plan.market_insight
     primary = None
-    if plan.primary_source is not None:  # always None on the management track (no canon there)
+    if plan.primary_source is not None:  # always None on the PM track (no canon there)
         picked = canon.load_canon()[plan.primary_source.source_id]
         primary = {**picked.model_dump(), "focus": plan.primary_source.focus, "guiding_question": plan.primary_source.guiding_question}
     inspiration = [by_id[i] for i in reading.inspiration_article_ids]
@@ -241,7 +241,7 @@ def generate_daily_briefing(
         chapter_f = pool.submit(write_chapter)
         essay_f = None if settings.learner_memo else pool.submit(write_essay)  # the learner writes the memo instead
         # Executable tests only make sense for a CODE exercise (AI track, a .py file in the layout); written exercises
-        # (answers in the submission box, the whole management track) stay graded by the rubric alone.
+        # (answers in the submission box, the whole PM track) stay graded by the rubric alone.
         is_code = track == "ai" and any(p.strip().endswith(".py") for p in hands_on.project_layout)
         tests_f = pool.submit(write_acceptance_tests, llm, settings, hands_on) if settings.acceptance_tests and is_code else None
         chapter, essay = chapter_f.result(), (essay_f.result() if essay_f else None)

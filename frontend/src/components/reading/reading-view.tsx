@@ -82,7 +82,7 @@ export function ReadingView({ detail }: { detail: TaskDetail }) {
               <p className="mt-2 text-xs text-muted-foreground">Optional: the chapter is self-contained. These are where the real-world examples came from.</p>
             </aside>
           )}
-          {detail.track === "management" && <div className="mt-6 max-w-[72ch]"><AdviceNotice /></div>}
+          {detail.track === "pm" && <div className="mt-6 max-w-[72ch]"><AdviceNotice /></div>}
           {(detail.lesson?.canon?.length ?? 0) > 0 && (
             <aside className="mt-6 max-w-[72ch] rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5">
               <div className="eyebrow mb-2 flex items-center gap-2"><GraduationCap className="size-3.5" /> University-style reading list · Level {detail.lesson!.level}</div>

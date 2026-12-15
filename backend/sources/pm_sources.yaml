@@ -1,0 +1,59 @@
+# PROJECT MANAGEMENT path source catalogue (project -> program -> portfolio manager -> PMO lead). Same fields as
+# sources.yaml; every entry belongs to track "pm" (file-level key below).
+#
+# Most entries are the project/agile/delivery feeds of the retired management catalogue, KEPT WITH THEIR SLUGS so their
+# article history moves to this path (the upsert updates sources.track). Those were checked on the production server on
+# 2026-11-11. The p-* entries are new topic feeds (Hacker News search, DEV tags). Re-check any time:
+#     python -m app.cli ingest --dry-run --track pm
+# A feed that keeps failing is skipped automatically after BREAKER_FAILURES attempts (circuit breaker).
+track: pm
+sources:
+  # ------------------------------------------------------------------ research and practice
+  - {slug: m-harvard-business-review, name: "Harvard Business Review", category: research, url: "https://feeds.hbr.org/harvardbusiness", weight: 1.4}
+  - {slug: m-mit-sloan-management-review, name: "MIT Sloan Management Review", category: research, url: "https://sloanreview.mit.edu/feed/", weight: 1.4}
+  - {slug: m-mckinsey-insights, name: "McKinsey Insights", category: research, url: "https://www.mckinsey.com/insights/rss", weight: 1.3}
+  - {slug: m-the-review-mckinsey-quarterly, name: "The Review (McKinsey Quarterly)", category: newsletter, url: "https://www.mckinsey.com/quarterly/rss", weight: 1.0}
+  - {slug: m-knowledge-at-wharton, name: "Knowledge at Wharton", category: research, url: "https://knowledge.wharton.upenn.edu/feed/", weight: 1.2}
+  - {slug: m-hbr-ideacast, name: "HBR IdeaCast", category: newsletter, url: "http://feeds.harvardbusiness.org/harvardbusiness/ideacast", weight: 1.2, config: {max_items: 8}}
+  - {slug: m-arxiv-cs-se-software-engineering, name: "arXiv cs.SE (software engineering)", category: research, url: "https://rss.arxiv.org/rss/cs.SE", weight: 0.4, config: {max_items: 15}}
+  # ------------------------------------------------------------------ delivery news (IT, engineering, construction)
+  - {slug: m-cio-com, name: "CIO.com", category: industry_news, url: "https://www.cio.com/feed/", weight: 0.8}
+  - {slug: m-cio-dive, name: "CIO Dive", category: industry_news, url: "https://www.ciodive.com/feeds/news/", weight: 0.8, config: {max_items: 15}}
+  - {slug: m-construction-dive, name: "Construction Dive", category: industry_news, url: "https://www.constructiondive.com/feeds/news/", weight: 0.8, config: {max_items: 15}}
+  - {slug: m-infoq, name: "InfoQ", category: engineering_blog, url: "https://feed.infoq.com/", weight: 0.8}
+  # ------------------------------------------------------------------ agile and delivery practitioners
+  - {slug: m-mountain-goat-software-agile, name: "Mountain Goat Software (agile)", category: engineering_blog, url: "https://www.mountaingoatsoftware.com/blog/rss", weight: 0.9}
+  - {slug: m-thoughtworks-insights, name: "Thoughtworks Insights", category: engineering_blog, url: "https://www.thoughtworks.com/rss/insights.xml", weight: 0.9}
+  - {slug: m-martin-fowler, name: "Martin Fowler", category: researcher, url: "https://martinfowler.com/feed.atom", weight: 1.0}
+  # ------------------------------------------------------------------ community topic feeds
+  - {slug: m-hn-project-management, name: "Hacker News - project management", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "project management", min_points: 30, max_items: 15}}
+  - {slug: m-hn-agile, name: "Hacker News - agile", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "agile", min_points: 30, max_items: 15}}
+  - {slug: m-hn-scrum, name: "Hacker News - scrum", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "scrum", min_points: 30, max_items: 15}}
+  - {slug: m-hn-kanban, name: "Hacker News - kanban", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "kanban", min_points: 30, max_items: 15}}
+  - {slug: m-hn-estimation, name: "Hacker News - estimation", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "estimation", min_points: 30, max_items: 15}}
+  - {slug: m-hn-risk-management, name: "Hacker News - risk management", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "risk management", min_points: 30, max_items: 15}}
+  - {slug: m-hn-planning, name: "Hacker News - planning", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "planning", min_points: 30, max_items: 15}}
+  - {slug: m-hn-quarterly-planning, name: "Hacker News - quarterly planning", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "quarterly planning", min_points: 30, max_items: 15}}
+  - {slug: m-hn-okr, name: "Hacker News - OKR", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "OKR", min_points: 30, max_items: 15}}
+  - {slug: m-dev-agile, name: "DEV - agile", category: community, url: "https://dev.to/feed/tag/agile", weight: 0.5, config: {max_items: 8}}
+  - {slug: m-dev-projectmanagement, name: "DEV - projectmanagement", category: community, url: "https://dev.to/feed/tag/projectmanagement", weight: 0.5, config: {max_items: 8}}
+  - {slug: m-dev-scrum, name: "DEV - scrum", category: community, url: "https://dev.to/feed/tag/scrum", weight: 0.5, config: {max_items: 8}}
+  - {slug: m-dev-kanban, name: "DEV - kanban", category: community, url: "https://dev.to/feed/tag/kanban", weight: 0.5, config: {max_items: 8}}
+  - {slug: m-dev-lean, name: "DEV - lean", category: community, url: "https://dev.to/feed/tag/lean", weight: 0.5, config: {max_items: 8}}
+  - {slug: m-medium-tag-project-management, name: "Medium tag - project-management", category: community, url: "https://medium.com/feed/tag/project-management", weight: 0.5, config: {max_items: 10}}
+  - {slug: m-medium-tag-agile, name: "Medium tag - agile", category: community, url: "https://medium.com/feed/tag/agile", weight: 0.5, config: {max_items: 10}}
+  - {slug: m-hn-stakeholder-management, name: "Hacker News - stakeholder management", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "stakeholder management", min_points: 30, max_items: 15}}
+  # ------------------------------------------------------------------ new PM topic feeds
+  - {slug: p-hn-critical-path, name: "Hacker News - critical path", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "critical path", min_points: 30, max_items: 15}}
+  - {slug: p-hn-pmo, name: "Hacker News - PMO", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "PMO", min_points: 30, max_items: 15}}
+  - {slug: p-hn-program-management, name: "Hacker News - program management", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "program management", min_points: 30, max_items: 15}}
+  - {slug: p-hn-portfolio-management, name: "Hacker News - portfolio management", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "portfolio management", min_points: 30, max_items: 15}}
+  - {slug: p-hn-gantt, name: "Hacker News - Gantt", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "Gantt", min_points: 30, max_items: 15}}
+  - {slug: p-hn-project-delays, name: "Hacker News - project delays", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "project delays", min_points: 30, max_items: 15}}
+  - {slug: p-hn-cost-overrun, name: "Hacker News - cost overrun", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "cost overrun", min_points: 30, max_items: 15}}
+  - {slug: p-hn-megaprojects, name: "Hacker News - megaprojects", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "megaprojects", min_points: 30, max_items: 15}}
+  - {slug: p-hn-roadmap, name: "Hacker News - roadmap", category: community, kind: hackernews, url: "https://news.ycombinator.com", weight: 0.9, config: {query: "roadmap", min_points: 30, max_items: 15}}
+  - {slug: p-dev-pmo, name: "DEV - pmo", category: community, url: "https://dev.to/feed/tag/pmo", weight: 0.5, config: {max_items: 8}}
+  - {slug: p-dev-productivity, name: "DEV - productivity", category: community, url: "https://dev.to/feed/tag/productivity", weight: 0.5, config: {max_items: 8}}
+  - {slug: p-dev-management, name: "DEV - management", category: community, url: "https://dev.to/feed/tag/management", weight: 0.5, config: {max_items: 8}}
+  - {slug: p-dev-leadership, name: "DEV - leadership", category: community, url: "https://dev.to/feed/tag/leadership", weight: 0.5, config: {max_items: 8}}

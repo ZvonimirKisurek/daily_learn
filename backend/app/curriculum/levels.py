@@ -25,10 +25,17 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _DIR = Path(__file__).resolve().parents[2] / "curriculum"
-# A TRACK is an independent subject with its own path, skills, sources and daily lesson.
-TRACKS = ("ai", "management")
-TRACK_LABEL = {"ai": "AI & Machine Learning", "management": "Management & Leadership"}
-_FILES = {"ai": ("levels.yaml", "placement.yaml"), "management": ("management_levels.yaml", "management_placement.yaml")}
+# A TRACK (a "learning path" in the UI) is an independent subject with its own path, skills, sources and daily lesson.
+# The learner chooses which ones they take (table learner_paths). Adding a path = a levels file, a placement file, a
+# prompts module (prompts.lesson_systems), a sources catalogue and a migration that seeds its skills.
+TRACKS = ("ai", "pm")
+# Retired tracks: their rows stay in the database (history), but nothing is scheduled, shown or reviewed for them.
+LEGACY_TRACKS = ("management",)
+TRACK_LABEL = {"ai": "AI & Machine Learning", "pm": "Project Management"}
+TRACK_SHORT = {"ai": "AI & ML", "pm": "Project Mgmt"}
+TRACK_BLURB = {"ai": "From \"What is AI?\" to production machine-learning engineer.",
+               "pm": "From project coordinator to program and portfolio manager, then PMO lead."}
+_FILES = {"ai": ("levels.yaml", "placement.yaml"), "pm": ("pm_levels.yaml", "pm_placement.yaml")}
 LEVELS_FILE = _DIR / "levels.yaml"
 PLACEMENT_FILE = _DIR / "placement.yaml"
 

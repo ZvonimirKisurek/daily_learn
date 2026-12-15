@@ -88,7 +88,7 @@ def test_migrations_applied(db):
     with psycopg.connect(db) as conn:
         tables = {r[0] for r in conn.execute("select tablename from pg_tables where schemaname='public'")}
         assert {"sources", "articles", "ingestion_runs", "skills", "skill_history", "weekly_themes", "daily_briefings", "daily_tasks"} <= tables
-        assert conn.execute("select count(*) from skills").fetchone()[0] == 17
+        assert conn.execute("select count(*) from skills").fetchone()[0] == 25   # 9 AI + 8 PM + 8 retired management (kept as history)
         assert conn.execute("select data_type from information_schema.columns where table_name='skills' and column_name='level'").fetchone()[0] == "real"
         assert conn.execute("select bool_and(relrowsecurity) from pg_class where relname in ('articles','daily_tasks','skills')").fetchone()[0]
 

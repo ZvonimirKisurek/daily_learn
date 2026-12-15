@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     breaker_cooldown_hours: int = 24
 
     sources_file: str = "sources/sources.yaml"
-    extra_sources_files: str = "sources/management_sources.yaml"  # other tracks' catalogues, comma-separated
+    extra_sources_files: str = "sources/pm_sources.yaml"  # other tracks' catalogues, comma-separated
 
     # --- LLM / curriculum engine ---
     # Which backend writes lessons, grades work, summarises and forecasts:
@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     claude_code_bin: str = "claude"
     claude_code_model: str = ""  # empty = your plan's default model. Pin a FULL model id in .env so lessons stay reproducible
     claude_code_solver_model: str = ""  # a DIFFERENT model for blind checks (agent B, quiz solvers); empty = an alias other than the writer
-    # Management exercises normally use your own team or company. True = every exercise is set in a fictional company
+    # Project Management exercises normally use your own team or company. True = every exercise is set in a fictional company
     # instead (nothing about real people or confidential numbers is typed in and sent to the model).
     fictional_scenarios: bool = False
     # The learner writes the lesson's memo (150-250 words) instead of reading an AI-written market essay.

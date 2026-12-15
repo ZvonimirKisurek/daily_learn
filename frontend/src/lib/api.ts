@@ -3,7 +3,7 @@ import "server-only";
 import { withTrack, type Track } from "./tracks";
 import type {
   AuditItem, AuditReviewInput, NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
-  GradeResult, Habit, KataDebugResult, KataDetail, KataList, KataSubmitResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult, Skill, SubmissionResult,
+  GradeResult, Habit, KataDebugResult, KataDetail, KataList, KataSubmitResult, LearningPath, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult, Skill, SubmissionResult,
   TaskDetail, Today,
 } from "./types";
 
@@ -140,6 +140,12 @@ export const debugKata = (id: string, markedLines: number[], prompt: string) =>
 export const revealKata = (id: string) => request<KataDetail>(`/api/katas/${encodeURIComponent(id)}/reveal`, { method: "POST" });
 export const answerMath = (day: string, idx: number, answer: string) =>
   request<MathAnswer>(`/api/math/${day}/${idx}/answer`, { method: "POST", body: JSON.stringify({ answer }) });
+/** Learning paths: which ones the learner takes; and the Project Management path's daily drill (same shape as math). */
+export const getPaths = () => request<LearningPath[]>("/api/paths");
+export const setPath = (track: Track, active: boolean) => request<LearningPath[]>(`/api/paths/${track}`, { method: "PUT", body: JSON.stringify({ active }) });
+export const getPmDrill = () => request<MathDrill>("/api/pm-drill/today");
+export const answerPmDrill = (day: string, idx: number, answer: string) =>
+  request<MathAnswer>(`/api/pm-drill/${day}/${idx}/answer`, { method: "POST", body: JSON.stringify({ answer }) });
 
 // ---------------------------------------------------------------------------- content audit
 export const getAuditQueue = () => request<AuditItem[]>("/api/audit/queue", {}, 30_000);

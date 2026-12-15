@@ -7,7 +7,7 @@ Why it is shaped like this (see the plan in the project files, habit-plan/plan.m
   * Breaking a long streak makes people quit (Silverman et al. 2023), and paid repair lowers motivation. So freezes are
     EARNED (one per 7 streak days, hold at most 2), applied automatically, never bought, and there is no repair. A broken
     streak is shown as a fresh start, next to "active days this month", so one missed day is not a cliff.
-  * Everything is derived from what you did (review_log, math_attempts, daily_tasks): no table to keep in sync, and the
+  * Everything is derived from what you did (review_log, math_attempts, pm_drill_attempts, daily_tasks): no table to keep in sync, and the
     numbers can always be recomputed.
 """
 from __future__ import annotations
@@ -91,13 +91,21 @@ def _local(col: str) -> str:
 
 
 async def active_days(conn: AsyncConnection, today: date, tz: str) -> set[date]:
-    """Days with real recall: a review answered right (grade >= 2), a correct math answer, or a finished lesson task."""
+    """Days with real recall: a review answered right (grade >= 2), a correct math or PM-drill answer, or a finished lesson task."""
     rows = await (await conn.execute(
         f"""select {_local('reviewed_at')} as d from review_log where grade >= 2 and reviewed_at > %(since)s::date - 1
             union select day from math_attempts where correct and day >= %(since)s
             union select {_local('completed_at')} from daily_tasks where completed_at is not null and completed_at > %(since)s::date - 1""",
         {"tz": tz, "since": today - timedelta(days=LOOKBACK_DAYS)})).fetchall()
-    return {r["d"] for r in rows if r["d"] <= today}
+    days = {r["d"] for r in rows}
+    try:  # the Project Management drill (migration 30); a savepoint so a database without it still works
+        async with conn.transaction():
+            pm = await (await conn.execute("select distinct day as d from pm_drill_attempts where correct and day >= %s",
+                                           (today - timedelta(days=LOOKBACK_DAYS),))).fetchall()
+        days |= {r["d"] for r in pm}
+    except UndefinedTable:
+        pass
+    return {d for d in days if d <= today}
 
 
 async def streak_days(conn: AsyncConnection, today: date, tz: str, weekend_lessons: bool = False) -> int:

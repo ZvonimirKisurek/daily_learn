@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BrainCircuit, CalendarCheck2, History, Lock, Sigma, Unlock } from "lucide-react";
+import { BrainCircuit, Calculator, CalendarCheck2, History, Lock, Sigma, Unlock } from "lucide-react";
 import { skillLabel } from "@/lib/skills";
 import type { CatchupItem, Mastery } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -65,6 +65,7 @@ export function MasteryCard({ m }: { m: Mastery }) {
           sub={`${r.reviewed_today} done today · retention ${pct(r.retention_30d)}`} />
         <Tile href="/math" icon={Sigma} title="Math drill" value={`${m.math.attempted}/${m.math.total}`}
           sub={`${m.math.correct} right today · 30-day ${pct(m.math.accuracy_30d)}`} />
+        <Tile href="/pm-drill" icon={Calculator} title="PM drill" value="5 a day" sub="earned value · critical path · NPV" />
         <Tile href={`/retro?week=${m.retro.week_start}`} icon={CalendarCheck2} title="Retrospective" alert={retroOwed}
           value={retroOwed ? "owed" : m.retro.submitted ? "done" : "–"} sub={`week of ${m.retro.week_start}`} />
       </div>

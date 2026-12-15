@@ -32,7 +32,7 @@ export interface PrimarySource {
 export interface ReadingMeta {
   chapter_title: string; skill_slug: string; difficulty: number; learning_goals: string[]; estimated_minutes: number;
   word_count: number; section_headings: string[]; inspiration: ArticleRef[]; quiz_questions: number | null;
-  /** Absent on briefings generated before the mastery loop existed, and always null on the management track. */
+  /** Absent on briefings generated before the mastery loop existed, and always null on the Project Management track. */
   primary_source?: PrimarySource | null;
 }
 export interface InsightMeta {
@@ -332,6 +332,11 @@ export interface RetroInput { milestone_evidence: MilestoneEvidence[]; reflectio
 export interface MathProblem {
   idx: number; topic: string; area: string; prompt: string; hint: string; attempted: boolean; correct: boolean | null;
   answer_given: string | null; expected: number | null; solution: string | null;
+}
+/** A learning path the app offers, whether the learner takes it, and where they are on it (/api/paths). */
+export interface LearningPath {
+  track: Track; label: string; short: string; blurb: string; active: boolean; position: number;
+  level: number; level_title: string; tier_name: string; levels_total: number; placement_taken: boolean;
 }
 export interface MathDrill { day: string; problems: MathProblem[]; attempted: number; correct: number; total: number }
 export interface MathAnswer {

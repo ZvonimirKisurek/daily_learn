@@ -39,8 +39,12 @@ def generate_daily_briefing_task(self, track: str = "ai") -> dict:
     from app.curriculum import ops
     from app.curriculum.generators import BacklogPaused, NotEnoughData, RestDay, generate_daily_briefing, local_now
 
+    from app.curriculum import repository
+
     s = get_settings()
     day = local_now(s).date()
+    if not repository.path_active(track):
+        return {"track": track, "skipped": "path switched off by the learner"}
     try:
         r = generate_daily_briefing(track=track)
     except RestDay as exc:

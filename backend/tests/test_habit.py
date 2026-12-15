@@ -90,3 +90,11 @@ async def test_habit_api_counts_real_recall_and_the_goal(client, db, monkeypatch
     assert h["streak"]["current"] == 3 and h["streak"]["kept_today"] and h["streak"]["milestone"] == 3
     assert h["goal"]["reviews"]["done"] == 1
     assert (await client.get("/api/progress")).json()["streak_days"] == 3  # one streak everywhere
+
+
+@pytest.mark.integration
+async def test_a_correct_pm_drill_answer_keeps_the_streak_and_the_goal_lists_active_paths(client, db):
+    _sql(db, "insert into pm_drill_attempts (day, idx, topic, answer, correct) values (%s, 0, 'raci', 'x', true)", TODAY)
+    h = (await client.get("/api/habit")).json()
+    assert h["streak"]["kept_today"] and h["streak"]["current"] == 1
+    assert [t["track"] for t in h["goal"]["tracks"]] == [r[0] for r in _sql(db, "select track from learner_paths where active order by position, track")]
