@@ -79,11 +79,21 @@ export function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export function cookieOptions() {
+/**
+ * Was this request made over HTTPS? Behind Caddy / Tailscale Funnel / Cloudflare the app itself only sees http, so
+ * trust X-Forwarded-Proto first. Over plain http (e.g. the Tailscale IP http://100.x.x.x:8090) a Secure cookie is
+ * silently dropped by the browser and the login form just comes back, so Secure is only set when the request is https.
+ */
+export function isHttps(req: { headers: Headers; url: string }): boolean {
+  const fwd = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (fwd) return fwd === "https";
+  return req.url.startsWith("https:");
+}
+
+export function cookieOptions(secure: boolean) {
   return {
     httpOnly: true, // page scripts can't read it
-    // Secure in production (the site is HTTPS via Cloudflare). Local `next dev` over http://localhost still works.
-    secure: process.env.NODE_ENV === "production",
+    secure, // only over https, otherwise the browser would drop the cookie (see isHttps)
     sameSite: "lax" as const, // not sent on cross-site POSTs: blocks CSRF on Server Actions
     path: "/",
     maxAge: SESSION_DAYS * DAY,
