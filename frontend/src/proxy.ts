@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { RENEW_BELOW_DAYS, SESSION_COOKIE, authConfig, cookieOptions, createSessionToken, safeEqual, verifySessionToken } from "@/lib/session";
+import { RENEW_BELOW_DAYS, SESSION_COOKIE, authConfig, cookieOptions, isHttps, createSessionToken, safeEqual, verifySessionToken } from "@/lib/session";
 
 /**
  * Password gate for the whole app, including Server Actions and /api/feed.
@@ -25,7 +25,7 @@ export async function proxy(request: NextRequest) {
   if (left !== null) {
     const res = NextResponse.next();
     // Sliding expiry: keep an active browser logged in for good.
-    if (left < RENEW_BELOW_DAYS * 86_400) res.cookies.set(SESSION_COOKIE, await createSessionToken(cfg.secret), cookieOptions());
+    if (left < RENEW_BELOW_DAYS * 86_400) res.cookies.set(SESSION_COOKIE, await createSessionToken(cfg.secret), cookieOptions(isHttps(request)));
     return res;
   }
 

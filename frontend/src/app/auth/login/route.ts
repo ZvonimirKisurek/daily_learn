@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE, authConfig, cookieOptions, createSessionToken, safeEqual, safeNext, seeOther } from "@/lib/session";
+import { SESSION_COOKIE, authConfig, cookieOptions, isHttps, createSessionToken, safeEqual, safeNext, seeOther } from "@/lib/session";
 
 /**
  * POST /auth/login (the /login form). Checks the password once and sets the long-lived session cookie.
@@ -45,6 +45,6 @@ export async function POST(req: Request) {
 
   fails.delete(ip);
   const res = new NextResponse(null, { status: 303, headers: { Location: next, "Cache-Control": "no-store" } });
-  res.cookies.set(SESSION_COOKIE, await createSessionToken(cfg.secret), cookieOptions());
+  res.cookies.set(SESSION_COOKIE, await createSessionToken(cfg.secret), cookieOptions(isHttps(req)));
   return res;
 }
