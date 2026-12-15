@@ -377,3 +377,21 @@ export interface KataDebugResult {
   report: TestReport | null; summary: string; progress: KataProgress; skill: { slug: string; level: number; delta: number } | null;
   explanation: string | null; bug_lines: number[] | null; solution: KataFile | null;
 }
+
+/** The daily habit (/api/habit): a streak kept by real recall, earned freezes, and today's goal for every active path. */
+export type HabitDayState = "active" | "frozen" | "rest" | "missed" | "today";
+export interface Habit {
+  today: string;
+  streak: {
+    current: number; best: number; freezes: number; freezes_max: number; kept_today: boolean;
+    milestone: number | null; next_milestone: number | null; days_to_next_freeze: number | null;
+  };
+  fresh_start: { previous: number; best: number } | null;
+  month: { active_days: number; days_so_far: number };
+  recent: { day: string; state: HabitDayState }[];
+  goal: {
+    reviews: { done: number; target: number };
+    tracks: { track: string; label: string; state: "done" | "open" | "none" }[];
+    met: boolean;
+  };
+}

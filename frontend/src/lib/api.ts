@@ -3,7 +3,7 @@ import "server-only";
 import { withTrack, type Track } from "./tracks";
 import type {
   AuditItem, AuditReviewInput, NextLesson, UpDownStatus, BetAdvice, BetCheck, BetInput, BetOverview, BitcoinLatest, BitcoinPulse, Completion, Exam, ExamKind, ExamResult, FeedPage, FeedQuery,
-  GradeResult, KataDebugResult, KataDetail, KataList, KataSubmitResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult, Skill, SubmissionResult,
+  GradeResult, Habit, KataDebugResult, KataDetail, KataList, KataSubmitResult, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult, Skill, SubmissionResult,
   TaskDetail, Today,
 } from "./types";
 
@@ -110,6 +110,8 @@ export async function attempt<T>(p: Promise<T>): Promise<[T, null] | [null, unkn
 
 // ---------------------------------------------------------------------------- mastery loop
 export const getMastery = () => request<Mastery>("/api/mastery");
+/** Streak, freezes, active days this month and today's goal for every active path. */
+export const getHabit = () => request<Habit>("/api/habit");
 export const getReviews = (limit?: number) => request<ReviewCard[]>(`/api/reviews${limit ? `?limit=${limit}` : ""}`);
 export const getReviewReference = (id: string) => request<{ id: string; context: string }>(`/api/reviews/${id}/reference`);
 /** An LLM call (a few seconds); schedules nothing. */
