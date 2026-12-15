@@ -12,7 +12,9 @@ const ERRORS: Record<string, string> = {
 };
 
 /** Log in once: the browser then stays logged in (see lib/session.ts). The form posts to /api/auth/login. */
-export default function LoginPage({ searchParams }: PageProps<"/login">) {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+export default function LoginPage({ searchParams }: { searchParams: SearchParams }) {
   return (
     <div className="mx-auto mt-10 max-w-sm rounded-2xl border border-white/[0.08] bg-white/[0.02] p-6">
       <div className="mb-5 flex items-center gap-2 text-lg font-semibold">
@@ -25,7 +27,7 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
   );
 }
 
-async function LoginForm({ searchParams }: { searchParams: PageProps<"/login">["searchParams"] }) {
+async function LoginForm({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const error = ERRORS[one(sp.error) ?? ""];
