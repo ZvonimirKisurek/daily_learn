@@ -98,6 +98,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--no-briefing", action="store_true", help="skip today's briefing to see the empty state")
+    ap.add_argument("--no-bitcoin", action="store_true", help="skip the Bitcoin forecast (otherwise: LIVE price + news, demo LLM)")
     ap.add_argument("--seed-skills", action="store_true", help="fake skill levels/history (default: everything starts at 0, as after the Phase 7 reset)")
     ap.add_argument("--locked", action="store_true", help="make the review cards overdue and owe last week's retro, to see the gate")
     args = ap.parse_args()
@@ -171,6 +172,9 @@ def main():
         """
         def generate(self, *, system, user, output_model, grounding, **_):
             name = output_model.__name__
+            if name == "BitcoinPredictionOutput":  # the test suite's fake plays by the confluence rules the validator enforces
+                from tests.test_bitcoin import FakeBtcLLM
+                return FakeBtcLLM().generate(system=system, user=user, output_model=output_model, grounding=grounding)
             ids = sorted(grounding.article_ids, key=lambda x: (len(x), x))
             if name == "WeeklyThemeOutput":
                 d = F.weekly_dict(ids, skills=tuple(sorted(grounding.required_focus or {"rag", "vector-db"})))
@@ -206,6 +210,26 @@ def main():
             return text
 
     s = Settings(timezone="UTC", min_candidates=5)
+    if not args.no_bitcoin:
+        try:  # live CoinGecko/Coinbase + RSS; a network failure just leaves the Bitcoin page in its empty state
+            from app.bitcoin.predictor import generate_prediction
+
+            print("bitcoin:", generate_prediction(trigger="cli", llm=DemoLLM(), settings=s), flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"live bitcoin data unavailable ({exc!r}); using a synthetic price series", flush=True)
+            from app.bitcoin import ingest as btc_ingest, technicals as btc_tech
+
+            walk = 75_000 * np.exp(np.cumsum(rng.normal(0, 0.02, 120)))  # offline: a seeded random walk, clearly not real prices
+            start = datetime.now(timezone.utc).date() - timedelta(days=len(walk))
+            btc_ingest.fetch_spot_price = lambda s=None: (float(walk[-1]), "demo")
+            btc_ingest.fetch_daily_ohlc = lambda days, s=None: btc_tech.as_candles([(start + timedelta(days=i), float(v)) for i, v in enumerate(walk)])
+            btc_ingest.ingest_news = lambda s=None: {"inserted": 0}
+            with get_pool().connection() as conn:  # the fake forecast cites [N1]..[N3], so three headlines must exist
+                for i, title in enumerate(("DEMO: Bitcoin ETFs see outflows", "DEMO: Miners expand capacity", "DEMO: Macro data due this week")):
+                    conn.execute("insert into bitcoin_news (source_name, title, url, url_hash, summary, btc_relevant, published_at) "
+                                 "values ('Demo Wire', %s, %s, %s, 'Made-up headline for the offline demo.', true, now() - %s * interval '1 hour')",
+                                 (title, f"https://example.test/btc/{i}", f"demo-btc-{i}", i + 1))
+            print("bitcoin:", generate_prediction(trigger="cli", llm=DemoLLM(), settings=s), flush=True)
     if not args.no_briefing:
         generators.generate_daily_briefing(llm=DemoLLM(), embedder=None, settings=s)
         generators.generate_daily_briefing(llm=DemoLLM(), embedder=None, settings=s, track="management")

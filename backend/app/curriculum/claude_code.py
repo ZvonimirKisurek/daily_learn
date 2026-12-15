@@ -7,7 +7,7 @@ owner's own Claude account. On a server there is no browser, so the sign-in is a
     system prompt ──► --system-prompt-file        user prompt ──► stdin
     JSON Schema  ──► --json-schema  ──► the reply's `structured_output`  ──► Pydantic validation ──► repair loop (ours)
 
-Same contract as StructuredLLM (generate / generate_text), so the generators and the grader do
+Same contract as StructuredLLM (generate / generate_text), so the generators, the grader and the Bitcoin forecaster do
 not know which backend they are talking to. What changes:
   * No tools, no project files, no MCP servers, no saved sessions: the model only sees the two prompts we send.
   * No sampling temperature (Claude Code does not expose one); the `temperature` argument is accepted and ignored.
