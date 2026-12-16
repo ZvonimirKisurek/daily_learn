@@ -11,7 +11,7 @@ export function RestDay({ track = "ai" }: { track?: Track }) {
       <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
         Lessons run Monday to Friday. Your streak does not break over the weekend. If a lesson from the week is still
         open (yellow), you can finish it from the{" "}
-        <Link href={withTrack("/calendar", track)} className="text-primary underline-offset-4 hover:underline">calendar</Link>.
+        <Link href={withTrack("/", track) + "#calendar"} className="text-primary underline-offset-4 hover:underline">calendar</Link>.
       </p>
     </div>
   );

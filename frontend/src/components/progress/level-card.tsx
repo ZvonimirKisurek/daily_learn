@@ -7,11 +7,11 @@ import type { Progress } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export const Stat = ({ icon: Icon, value, label, tone }: { icon: typeof Zap; value: string; label: string; tone: string }) => (
-  <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2">
-    <Icon className={cn("size-4 shrink-0", tone)} />
-    <div className="leading-tight">
-      <div className="font-mono text-sm font-semibold">{value}</div>
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+  <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.07] bg-white/[0.03] px-3 py-2.5">
+    <span className={cn("grid size-8 shrink-0 place-items-center rounded-xl bg-current/15", tone)}><Icon className="size-4" /></span>
+    <div className="min-w-0 leading-tight">
+      <div className="font-[family-name:var(--font-display)] text-[15px] font-extrabold tabular-nums">{value}</div>
+      <div className="truncate text-[11px] text-muted-foreground">{label}</div>
     </div>
   </div>
 );
@@ -21,12 +21,12 @@ export function LevelCard({ progress: p }: { progress: Progress }) {
   const need = Math.max(0, p.level.lessons_required - p.lessons_done);
   const attemptsLeft = p.exam.attempts_max - p.exam.attempts_today;
   return (
-    <section aria-labelledby="level-h" className="glass relative overflow-hidden rounded-2xl p-5">
+    <section aria-labelledby="level-h" className="glass relative overflow-hidden rounded-3xl p-4 sm:p-5">
       <div aria-hidden className="pointer-events-none absolute -right-20 -top-20 size-56 rounded-full bg-gradient-to-br from-violet-400/20 to-transparent blur-2xl" />
       <div className="relative">
         <div className="eyebrow mb-1.5 flex items-center gap-1.5 !text-violet"><GraduationCap className="size-3.5" /> {p.track_label || "Learning path"} · {p.level.tier_name}</div>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="level-h" className="text-2xl font-semibold tracking-tight">Level {p.level.index} <span className="text-muted-foreground">·</span> {p.level.title}</h2>
+          <h2 id="level-h" className="text-2xl font-extrabold tracking-tight">Level {p.level.index} <span className="text-muted-foreground">·</span> {p.level.title}</h2>
           <span className="font-mono text-xs text-muted-foreground">{p.level.index} / {p.levels_total}</span>
         </div>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{p.level.summary}</p>
@@ -40,12 +40,12 @@ export function LevelCard({ progress: p }: { progress: Progress }) {
 
         <div className="mt-5">
           <div className="mb-2 flex items-center justify-between text-xs">
-            <span className="font-medium">Lessons on this level</span>
+            <span className="font-bold">Lessons on this level</span>
             <span className="font-mono text-muted-foreground">{Math.min(p.lessons_done, p.level.lessons_required)} / {p.level.lessons_required}</span>
           </div>
           <ol className="flex gap-1.5" aria-label="Lessons finished on this level">
             {p.level.topics.map((t, i) => (
-              <li key={t} title={t} className={cn("h-2 flex-1 rounded-full", i < p.lessons_done ? "bg-gradient-to-r from-emerald-300 to-sky-300" : "bg-white/10")} />
+              <li key={t} title={t} className={cn("h-2.5 flex-1 rounded-full", i < p.lessons_done ? "bg-gradient-to-r from-primary to-emerald-300 shadow-[0_0_10px_-2px_var(--primary)]" : "bg-white/10")} />
             ))}
             <li title="Level exam" className={cn("grid size-5 -translate-y-1.5 place-items-center rounded-full border", p.exam.unlocked ? "border-warn bg-warn/20 text-warn" : "border-white/15 text-muted-foreground")}>
               {p.exam.unlocked ? <Sparkles className="size-3" /> : <Lock className="size-2.5" />}

@@ -45,7 +45,7 @@ async function Content({ params, searchParams }: Props) {
         <Link href={withTrack("/", track)} className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-3 py-1.5 text-sm font-medium text-primary ring-1 ring-primary/25 transition-colors hover:bg-primary/25">
           <ArrowLeft className="size-4" /> Back to Today
         </Link>
-        <Link href={withTrack("/calendar", track)} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"><CalendarDays className="size-4" /> Calendar</Link>
+        <Link href={withTrack("/", track) + "#calendar"} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"><CalendarDays className="size-4" /> Calendar</Link>
       </div>
       <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{longDate(date)}</p>
       {catchUp && (

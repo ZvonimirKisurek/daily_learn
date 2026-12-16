@@ -4,9 +4,11 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, BookOpen, Check, CheckCircle2, EyeOff, Flame, HelpCircle, Loader2, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
+import { ArrowRight, BookOpen, Check, EyeOff, HelpCircle, Loader2, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
 import { answerReviewQuizAction, checkReviewAction, gradeReviewAction, reviewQuizAction, revealReferenceAction, suspendReviewAction } from "@/app/actions";
 import { Markdown } from "@/components/markdown";
+import { Mascot } from "@/components/mascot";
+import { StreakFlame } from "@/components/progress/streak-flame";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { skillLabel } from "@/lib/skills";
@@ -140,12 +142,16 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
 
   if (!card) {
     return (
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-2xl p-8 text-center">
-        <CheckCircle2 className="mx-auto mb-3 size-10 text-primary" />
-        <p className="text-lg font-semibold">{done ? `Done: ${right} of ${done} right.` : "Nothing more is due today."}</p>
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-3xl p-8 text-center">
+        <Mascot mood={done ? "cheer" : "sleepy"} size={110} className="mx-auto mb-3" />
+        <p className="font-[family-name:var(--font-display)] text-2xl font-extrabold">{done ? `Done: ${right} of ${done} right.` : "Nothing more is due today."}</p>
         {right > 0 && (
           <div className="mx-auto mt-4 max-w-md text-left">
-            <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-orange-300"><Flame className="size-4" /> Streak kept for today</p>
+            {/* the reward moment: the flame lights up */}
+            <div className="pop mx-auto flex w-fit items-center gap-2.5 rounded-2xl border border-flame/30 bg-flame/[0.08] px-4 py-2.5">
+              <StreakFlame lit className="h-9 w-8" />
+              <span className="font-[family-name:var(--font-display)] text-lg font-extrabold"><span className="gradient-warm">Streak kept</span> for today</span>
+            </div>
             <p className="mt-3 text-xs uppercase tracking-wider text-muted-foreground">You just proved you know</p>
             <ul className="mt-1.5 space-y-1 text-sm">
               {wins.slice(-3).map((w, i) => <li key={i} className="flex gap-2"><Check className="mt-0.5 size-3.5 shrink-0 text-primary" /><span className="line-clamp-2">{w}</span></li>)}
@@ -161,12 +167,18 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between text-sm text-muted-foreground">
-        <span>{queue.length} left{done ? ` · ${done} done` : ""}</span>
+      <div className="flex items-center gap-3 text-sm text-muted-foreground">
+        {/* round progress: a bar that fills with every answer */}
+        <div className="h-3 flex-1 overflow-hidden rounded-full bg-white/[0.08]" role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={done + queue.length}
+          aria-label={`${queue.length} left${done ? `, ${done} done` : ""}`}>
+          <motion.div className="h-full rounded-full bg-gradient-to-r from-primary to-emerald-300" initial={false}
+            animate={{ width: `${Math.max(4, (done / (done + queue.length)) * 100)}%` }} transition={{ type: "spring", stiffness: 140, damping: 20 }} />
+        </div>
+        <span className="shrink-0 text-xs font-bold">{queue.length} left</span>
         <button onClick={suspend} disabled={pending} className="tap inline-flex items-center gap-1.5 text-xs hover:text-foreground"><EyeOff className="size-3.5" /> Suspend this card</button>
       </div>
       <AnimatePresence mode="wait">
-        <motion.section key={card.id + card.lapses} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="glass rounded-2xl p-6">
+        <motion.section key={card.id + card.lapses} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="glass rounded-3xl p-5 sm:p-6">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Badge variant={card.source === "teachback" ? "violet" : card.source === "primary_source" ? "info" : "primary"}>{SOURCE[card.source]}</Badge>
             <Badge variant="outline">{skillLabel(card.skill_slug)}</Badge>

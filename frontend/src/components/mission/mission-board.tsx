@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, BookOpenText, ChevronDown, CircleCheck, Clock, FlaskConical, GraduationCap, Lightbulb, ListChecks, Lock, PartyPopper, TriangleAlert, Zap } from "lucide-react";
 import { completeTaskAction } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { skillLabel } from "@/lib/skills";
 import type { Briefing, Task, TaskKind } from "@/lib/types";
@@ -76,11 +77,11 @@ export function MissionBoard({ briefing, heading = "Today's Lesson", archived = 
   return (
     <section aria-labelledby="mission-h">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <h2 id="mission-h" className="text-3xl font-semibold tracking-tight"><span className="gradient-text">{heading}</span></h2>
+        <h2 id="mission-h" className="text-3xl font-extrabold tracking-tight"><span className="gradient-text">{heading}</span></h2>
         <div className="flex items-center gap-3">
-          <span className="font-mono text-xs text-muted-foreground">{done}/{tasks.length} complete</span>
-          <div className="h-1.5 w-32 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={tasks.length}>
-            <motion.div className="h-full rounded-full bg-gradient-to-r from-emerald-300 to-sky-300" initial={false} animate={{ width: `${(done / tasks.length) * 100}%` }} transition={{ type: "spring", stiffness: 120, damping: 20 }} />
+          <span className="text-xs font-bold text-muted-foreground">{done}/{tasks.length} complete</span>
+          <div className="h-2.5 w-36 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={tasks.length}>
+            <motion.div className="h-full rounded-full bg-gradient-to-r from-primary to-emerald-300" initial={false} animate={{ width: `${(done / tasks.length) * 100}%` }} transition={{ type: "spring", stiffness: 120, damping: 20 }} />
           </div>
         </div>
       </div>
@@ -139,7 +140,7 @@ export function MissionBoard({ briefing, heading = "Today's Lesson", archived = 
                   </div>
                 </div>
                 {t.kind !== "insight" && !locked && (
-                  <Link href={t.kind === "reading" ? `/read/${t.id}` : `/practice/${t.id}`} className="mt-0.5 hidden shrink-0 items-center gap-1.5 rounded-lg bg-primary/15 px-3 py-1.5 text-sm font-medium text-primary ring-1 ring-primary/25 transition-colors hover:bg-primary/25 sm:inline-flex">
+                  <Link href={t.kind === "reading" ? `/read/${t.id}` : `/practice/${t.id}`} className={cn(buttonVariants({ size: "sm", variant: t.completed ? "outline" : "default" }), "mt-0.5 hidden sm:inline-flex")}>
                     {t.kind === "reading" ? (t.completed ? "Re-read" : quizGate ? "Read + quiz" : "Read") : t.completed || archived ? "Review" : t.attempt_count > 0 ? "Continue" : "Start"} <ArrowRight className="size-3.5" />
                   </Link>
                 )}

@@ -2,9 +2,11 @@ import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/nunito";
 import "katex/dist/katex.min.css";
 import "highlight.js/styles/github-dark.css";
-import { Activity, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
+import { Mascot } from "@/components/mascot";
 import { MobileTabBar, NavLinks } from "@/components/nav-links";
 import { NotebookProvider, NotebookRouteSync } from "@/components/reading/notebook-context";
 import { NotebookDrawerHost, NotebookFab } from "@/components/reading/notebook-fab";
@@ -12,13 +14,13 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "MLE-Sprint", template: "%s · MLE-Sprint" },
-  description: "Personal AI/ML learning and market-intelligence dashboard",
+  description: "Your daily AI/ML and project-management learning coach",
   appleWebApp: { capable: true, title: "MLE-Sprint", statusBarStyle: "black-translucent" },
 };
 
 // Phones: fit the screen width, allow pinch-zoom (accessibility), and let the layout reach under the notch/home bar
 // (the bottom tab bar adds the safe-area inset back as padding).
-export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#07080c" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#0b0a18" };
 
 /**
  * Root layout = a React Server Component and the *static shell*: it reads no request data, so Next can
@@ -29,12 +31,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className="dark h-full antialiased">
       <body className="min-h-full">
         <NotebookProvider>
-        <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#07080c]/70 backdrop-blur-xl">
+        <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#0b0a18]/75 backdrop-blur-xl">
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4">
-            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap font-mono text-sm font-semibold tracking-tight">
-              <span className="grid size-7 place-items-center rounded-lg bg-gradient-to-br from-emerald-400/30 to-sky-400/20 text-emerald-300 ring-1 ring-white/10">
-                <Activity className="size-3.5" />
-              </span>
+            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap font-[family-name:var(--font-display)] text-lg font-black tracking-tight">
+              <Mascot still decorative size={30} />
               <span className="gradient-text">MLE-Sprint</span>
             </div>
             {/* usePathname() is request-time data on dynamic routes (/read/[taskId]) so it must stream behind Suspense */}

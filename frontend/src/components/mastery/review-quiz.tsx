@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, CheckCircle2, Loader2, PenLine, TriangleAlert, XCircle } from "lucide-react";
+import { Mascot } from "@/components/mascot";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult } from "@/lib/types";
@@ -20,6 +21,8 @@ const key = "mt-0.5 inline-flex size-6 shrink-0 items-center justify-center roun
  *   write: type 1-3 words, Enter. Close answers pass; a synonym the server's list lacks is judged by the AI.
  * Select all passes at 75% of options right. A pass that is not perfect shows "Close enough" (graded hard).
  */
+const PRAISE = ["Nailed it!", "Spot on!", "Exactly right!", "You remembered!", "Perfect!"];
+
 export function QuizView({ quiz, result, pending, error, onSubmit, onNext, onWrite }: {
   quiz: ReviewQuiz | null; result: ReviewQuizResult | null; pending: boolean; error: string | null;
   onSubmit: (a: ReviewQuizAnswer) => void; onNext: () => void; onWrite: () => void;
@@ -150,10 +153,19 @@ export function QuizView({ quiz, result, pending, error, onSubmit, onNext, onWri
       {error && <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-destructive"><TriangleAlert className="mt-0.5 size-4 shrink-0" /> {error}</p>}
 
       {result ? (
-        <div className={cn("mt-5 rounded-xl border p-4", result.correct ? "border-emerald-400/30 bg-emerald-400/5" : "border-red-400/30 bg-red-400/5")}>
-          <div className={cn("mb-1 flex items-center gap-1.5 font-medium", result.correct ? "text-emerald-300" : "text-red-300")}>
-            {result.correct ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
-            {result.correct ? (result.grade >= 3 ? "Right" : "Close enough: counts as right, it comes back a bit sooner") : "Not quite: this card is reshuffled back into the round"}
+        <div className={cn("pop mt-5 rounded-2xl border-2 p-4", result.correct ? "border-primary/40 bg-primary/[0.08]" : "border-destructive/40 bg-destructive/[0.07]")}>
+          {/* instant, friendly feedback: the mascot reacts, the words stay honest */}
+          <div className="mb-2 flex items-center gap-3">
+            <Mascot mood={result.correct ? "cheer" : "nudge"} size={52} still decorative />
+            <div className="min-w-0">
+              <p className={cn("flex items-center gap-1.5 font-[family-name:var(--font-display)] text-lg font-extrabold leading-tight", result.correct ? "text-primary" : "text-destructive")}>
+                {result.correct ? <CheckCircle2 className="size-5 shrink-0" /> : <XCircle className="size-5 shrink-0" />}
+                {result.correct ? (result.grade >= 3 ? PRAISE[quiz.variant % PRAISE.length] : "Close enough!") : "Not quite."}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {result.correct ? (result.grade >= 3 ? "That memory just got stronger." : "Counts as right. It comes back a bit sooner.") : "No problem: this card comes back later in this round."}
+              </p>
+            </div>
           </div>
           {kind === "write" && result.grade < 3 && <p className="text-sm text-muted-foreground">Answer: <span className="text-foreground">{result.accepted.join(" / ")}</span></p>}
           {result.feedback && <p className="mt-1 text-sm text-muted-foreground">{result.feedback}</p>}
