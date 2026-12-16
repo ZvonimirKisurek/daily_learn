@@ -11,9 +11,9 @@ export function SkillProgress({ skills, title = "Skill matrix", accent = "var(--
   const data = skills.map((s) => ({ label: skillLabel(s.slug), level: s.level, target: s.target }));
   const empty = skills.every((s) => s.level < 0.05); // everything at ~0: show an invitation, not a broken-looking chart
   return (
-    <Card>
+    <Card className="rounded-3xl">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2"><TrendingUp className="size-4" style={{ color: accent }} /> {title}</CardTitle>
+        <CardTitle className="flex items-center gap-2 text-base font-extrabold"><span className="grid size-7 place-items-center rounded-lg bg-white/[0.06]"><TrendingUp className="size-4" style={{ color: accent }} /></span> {title}</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="relative h-[270px]" role="img" aria-label={`Radar chart of skill levels versus targets: ${data.map((d) => `${d.label} ${d.level.toFixed(1)} of ${d.target}`).join(", ")}`}>
@@ -43,14 +43,14 @@ export function SkillProgress({ skills, title = "Skill matrix", accent = "var(--
           {skills.map((s, i) => (
             <li key={s.slug}>
               <div className="mb-1.5 flex items-baseline justify-between text-xs">
-                <span className="font-medium">{skillLabel(s.slug)}</span>
+                <span className="font-semibold">{skillLabel(s.slug)}</span>
                 <span className="font-mono text-muted-foreground">
                   {s.level.toFixed(1)} <span className="opacity-60">/ {s.target.toFixed(0)}</span>
                   {s.delta_7d > 0 && <span className="ml-2 text-primary">+{s.delta_7d.toFixed(1)} 7d</span>}
                 </span>
               </div>
-              <div className="relative h-1.5 rounded-full bg-white/10" role="progressbar" aria-valuenow={s.percent_to_target} aria-valuemin={0} aria-valuemax={100} aria-label={`${skillLabel(s.slug)} progress to target`}>
-                <motion.div className="h-full rounded-full bg-gradient-to-r from-emerald-300 to-sky-300" initial={{ width: 0 }} animate={{ width: `${Math.min(100, s.level)}%` }} transition={{ duration: 0.9, delay: 0.15 + i * 0.05, ease: [0.22, 1, 0.36, 1] }} />
+              <div className="relative h-2 rounded-full bg-white/10" role="progressbar" aria-valuenow={s.percent_to_target} aria-valuemin={0} aria-valuemax={100} aria-label={`${skillLabel(s.slug)} progress to target`}>
+                <motion.div className="h-full rounded-full" style={{ background: `linear-gradient(90deg, color-mix(in oklab, ${accent} 70%, white), ${accent})` }} initial={{ width: 0 }} animate={{ width: `${Math.min(100, s.level)}%` }} transition={{ duration: 0.9, delay: 0.15 + i * 0.05, ease: [0.22, 1, 0.36, 1] }} />
                 <div className="absolute top-1/2 h-3 w-px -translate-y-1/2 bg-white/40" style={{ left: `${s.target}%` }} title={`Target ${s.target}`} />
               </div>
             </li>

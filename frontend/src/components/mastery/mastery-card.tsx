@@ -6,11 +6,16 @@ import { cn } from "@/lib/utils";
 
 const pct = (v: number | null) => (v === null ? "–" : `${Math.round(v * 100)}%`);
 
-function Tile({ href, icon: Icon, title, value, sub, alert }: { href: string; icon: typeof Sigma; title: string; value: string; sub: string; alert?: boolean }) {
+// Each tile gets its own colour, so the four habits read at a glance (and the icon wiggles when you point at it).
+function Tile({ href, icon: Icon, title, value, sub, alert, tone }: { href: string; icon: typeof Sigma; title: string; value: string; sub: string; alert?: boolean; tone: string }) {
   return (
-    <Link href={href} className={cn("group rounded-xl border p-3.5 transition-colors hover:bg-white/[0.04]", alert ? "border-warn/40 bg-warn/[0.06]" : "border-white/[0.08] bg-white/[0.02]")}>
-      <div className="eyebrow mb-1.5 flex items-center gap-1.5"><Icon className="size-3.5" /> {title}</div>
-      <div className="text-2xl font-semibold tabular-nums">{value}</div>
+    <Link href={href} className={cn("group rounded-2xl border p-3.5 transition-[background-color,border-color,transform] duration-200 hover:-translate-y-0.5 hover:bg-white/[0.05]",
+      alert ? "border-warn/40 bg-warn/[0.07]" : "border-white/[0.08] bg-white/[0.03]")}>
+      <div className="mb-2 flex items-center gap-2">
+        <span className={cn("wiggle-on-hover grid size-8 place-items-center rounded-xl", tone)}><Icon className="size-4" /></span>
+        <span className="text-xs font-bold text-muted-foreground">{title}</span>
+      </div>
+      <div className="font-[family-name:var(--font-display)] text-2xl font-black tabular-nums">{value}</div>
       <div className="mt-0.5 text-xs text-muted-foreground">{sub}</div>
     </Link>
   );
@@ -34,7 +39,7 @@ function Catchup({ items }: { items: CatchupItem[] }) {
           </li>
         ))}
       </ul>
-      {items.length > 6 && <p className="mt-1.5 text-xs text-muted-foreground">+{items.length - 6} more in the Calendar</p>}
+      {items.length > 6 && <p className="mt-1.5 text-xs text-muted-foreground">+{items.length - 6} more in the calendar above</p>}
     </div>
   );
 }
@@ -47,26 +52,26 @@ export function MasteryCard({ m }: { m: Mastery }) {
   const r = m.reviews;
   const retroOwed = m.retro.required && !m.retro.submitted;
   return (
-    <section className={cn("glass rounded-2xl p-5", m.gate.locked && "ring-1 ring-warn/40")} aria-label="Mastery loop">
+    <section className={cn("glass rounded-3xl p-4 sm:p-5", m.gate.locked && "ring-1 ring-warn/40")} aria-label="Mastery loop">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 font-semibold">
+        <h2 className="flex items-center gap-2 text-lg font-extrabold">
           {m.gate.locked ? <Lock className="size-4 text-warn" /> : <Unlock className="size-4 text-primary" />}
           {m.gate.locked ? "New work is locked" : "Mastery loop"}
         </h2>
-        <span className="text-xs text-muted-foreground">retrieval before new material · spacing · objective feedback</span>
+        <span className="hidden text-xs text-muted-foreground sm:inline">retrieval before new material · spacing · objective feedback</span>
       </div>
       {m.gate.locked && (
         <ul className="mb-4 space-y-1.5 rounded-xl border border-warn/30 bg-warn/[0.06] p-3.5 text-sm">
           {m.gate.reasons.map((reason) => <li key={reason} className="leading-relaxed">{reason}</li>)}
         </ul>
       )}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Tile href="/review" icon={BrainCircuit} title="Review" alert={r.overdue > 0} value={r.due ? `${r.due} due` : "clear"}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Tile href="/review" icon={BrainCircuit} title="Review" tone="bg-violet/15 text-violet" alert={r.overdue > 0} value={r.due ? `${r.due} due` : "clear"}
           sub={`${r.reviewed_today} done today · retention ${pct(r.retention_30d)}`} />
-        <Tile href="/math" icon={Sigma} title="Math drill" value={`${m.math.attempted}/${m.math.total}`}
+        <Tile href="/math" icon={Sigma} title="Math drill" tone="bg-info/15 text-info" value={`${m.math.attempted}/${m.math.total}`}
           sub={`${m.math.correct} right today · 30-day ${pct(m.math.accuracy_30d)}`} />
-        <Tile href="/pm-drill" icon={Calculator} title="PM drill" value="5 a day" sub="earned value · critical path · NPV" />
-        <Tile href={`/retro?week=${m.retro.week_start}`} icon={CalendarCheck2} title="Retrospective" alert={retroOwed}
+        <Tile href="/pm-drill" icon={Calculator} title="PM drill" tone="bg-warn/15 text-warn" value="5 a day" sub="earned value · critical path · NPV" />
+        <Tile href={`/retro?week=${m.retro.week_start}`} icon={CalendarCheck2} title="Retrospective" tone="bg-pink/15 text-pink" alert={retroOwed}
           value={retroOwed ? "owed" : m.retro.submitted ? "done" : "–"} sub={`week of ${m.retro.week_start}`} />
       </div>
       {m.catchup && m.catchup.length > 0 && <Catchup items={m.catchup} />}
