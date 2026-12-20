@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import {
   answerMath, answerPmDrill, setPath, postAuditReview, ApiError, answerReviewQuiz, checkReview, completeTask, getReviewQuiz, getReviewReference, getTask, gradeReview,
-  putRetro, debugKata, revealKata, submitKata, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview,
+  putRetro, debugKata, revealKata, submitKata, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview, checkQuizAnswer, prepareAudio,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
@@ -301,6 +301,27 @@ export async function submitAuditReviewAction(body: AuditReviewInput): Promise<A
     const data = await postAuditReview({ ...body, reviewer: body.reviewer.trim().slice(0, 80) });
     refresh();
     return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+/** Voice quiz: check one spoken answer (nothing is recorded; passing still goes through submitQuizAction). */
+export async function checkQuizAnswerAction(taskId: string, question: number, answer: number): Promise<ActionResult<{ correct: boolean; explanation: string | null }>> {
+  if (!UUID.test(taskId)) return { ok: false, error: "Invalid task id" };
+  if (![question, answer].every((x) => Number.isInteger(x) && x >= 0 && x < 40)) return { ok: false, error: "Invalid answer" };
+  try {
+    return { ok: true, data: await checkQuizAnswer(taskId, question, answer) };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+}
+
+/** Listen: make the natural-voice MP3 (first time only; can take a minute). */
+export async function prepareAudioAction(taskId: string): Promise<ActionResult<{ ready: boolean; bytes: number }>> {
+  if (!UUID.test(taskId)) return { ok: false, error: "Invalid task id" };
+  try {
+    return { ok: true, data: await prepareAudio(taskId) };
   } catch (e) {
     return { ok: false, error: message(e) };
   }

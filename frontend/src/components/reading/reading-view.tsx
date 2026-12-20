@@ -6,11 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { skillLabel } from "@/lib/skills";
 import { slugify } from "@/lib/slug";
 import { withTrack } from "@/lib/tracks";
-import type { PrimarySource, TaskDetail } from "@/lib/types";
+import type { AudioScript, PrimarySource, TaskDetail } from "@/lib/types";
 import { ExternalLink } from "@/components/mission/task-bodies";
 import { Reveal } from "@/components/motion";
 import { ChapterQuiz } from "./chapter-quiz";
 import { FinishChapter } from "./finish-chapter";
+import { ListenPanel } from "./listen-panel";
 import { ReadingProgress } from "./reading-progress";
 
 const LEVEL = ["", "From scratch", "Intermediate", "Advanced"];
@@ -32,7 +33,7 @@ function PrimarySourceCard({ s }: { s: PrimarySource }) {
 }
 
 /** The digital textbook page: a server-rendered chapter with a sticky table of contents. */
-export function ReadingView({ detail }: { detail: TaskDetail }) {
+export function ReadingView({ detail, audio = null, listen = false }: { detail: TaskDetail; audio?: AudioScript | null; listen?: boolean }) {
   const r = detail.reading!;
   return (
     <div>
@@ -53,6 +54,7 @@ export function ReadingView({ detail }: { detail: TaskDetail }) {
             <div className="eyebrow mb-2">After this chapter you can</div>
             <ul className="list-disc space-y-1.5 pl-5 text-[15px] marker:text-primary">{r.learning_goals.map((g) => <li key={g}>{g}</li>)}</ul>
           </div>
+          {audio && <ListenPanel taskId={detail.task.id} title={r.chapter_title} script={audio} quiz={detail.quiz} quizDone={detail.task.completed} autoStart={listen} />}
           {r.primary_source && <PrimarySourceCard s={r.primary_source} />}
         </header>
       </Reveal>

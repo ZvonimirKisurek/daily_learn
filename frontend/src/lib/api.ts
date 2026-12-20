@@ -4,7 +4,7 @@ import { withTrack, type Track } from "./tracks";
 import type {
   AuditItem, AuditReviewInput, NextLesson, Completion, Exam, ExamKind, ExamResult,
   GradeResult, Habit, KataDebugResult, KataDetail, KataList, KataSubmitResult, LearningPath, Mastery, MathAnswer, MathDrill, MemoResult, Progress, QuizResult, RecallCheck, Retro, RetroInput, ReviewCard, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult, Skill, SubmissionResult,
-  TaskDetail, Today,
+  AudioScript, TaskDetail, Today,
 } from "./types";
 
 /**
@@ -68,6 +68,21 @@ export const submitMemo = (id: string, memo: string) =>
   request<MemoResult>(`/api/tasks/${id}/memo`, { method: "POST", body: JSON.stringify({ memo }) }, 240_000);
 export const submitQuiz = (id: string, answers: number[]) =>
   request<QuizResult>(`/api/tasks/${id}/quiz`, { method: "POST", body: JSON.stringify({ answers }) });
+/** Hands-free lessons: the words the voice reads, and whether a natural-voice MP3 can be (or already is) made. */
+export const getAudioScript = (id: string) => request<AudioScript>(`/api/tasks/${id}/audio/script`);
+/** Makes the MP3 the first time (text-to-speech of a whole chapter: 20-90 s), instant afterwards. */
+export const prepareAudio = (id: string) => request<{ ready: boolean; bytes: number }>(`/api/tasks/${id}/audio/prepare`, { method: "POST" }, 240_000);
+/** The stored MP3 as raw bytes (route handler /audio/[taskId] serves it to the browser with Range support). */
+export async function getAudioBytes(id: string): Promise<ArrayBuffer> {
+  const res = await fetch(`${BASE}/api/tasks/${id}/audio`, {
+    cache: "no-store", signal: AbortSignal.timeout(240_000), headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {},
+  }).catch(() => { throw new ApiError("network", null, `Cannot reach the API at ${BASE}.`); });
+  if (!res.ok) throw new ApiError(res.status >= 500 ? "server" : "client", res.status, `audio ${res.status}`);
+  return res.arrayBuffer();
+}
+/** The voice quiz: is this one answer right? Records nothing; a wrong answer does not reveal the right option. */
+export const checkQuizAnswer = (id: string, question: number, answer: number) =>
+  request<{ correct: boolean; explanation: string | null }>(`/api/tasks/${id}/quiz/check`, { method: "POST", body: JSON.stringify({ question, answer }) });
 /** A level exam may be written by the LLM on the spot (10-40 s): long timeout. */
 export const startExam = (kind: ExamKind, track: Track = "ai") =>
   request<Exam>("/api/exams/start", { method: "POST", body: JSON.stringify({ kind, track }) }, 150_000);
