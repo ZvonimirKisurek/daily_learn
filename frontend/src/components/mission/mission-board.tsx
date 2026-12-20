@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useOptimistic, useState, useTransition } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, BookOpenText, ChevronDown, CircleCheck, Clock, FlaskConical, GraduationCap, Lightbulb, ListChecks, Lock, PartyPopper, TriangleAlert, Zap } from "lucide-react";
+import { ArrowRight, BookOpenText, ChevronDown, CircleCheck, Clock, FlaskConical, GraduationCap, Headphones, Lightbulb, ListChecks, Lock, PartyPopper, TriangleAlert, Zap } from "lucide-react";
 import { completeTaskAction } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -139,6 +139,12 @@ export function MissionBoard({ briefing, heading = "Today's Lesson", archived = 
                     )}
                   </div>
                 </div>
+                {t.kind === "reading" && (
+                  <Link href={`/read/${t.id}?listen`} title="Listen to this chapter (and do the quiz by voice)" aria-label={`Listen to "${title(t)}"`}
+                    className={cn(buttonVariants({ size: "sm", variant: "outline" }), "mt-0.5 px-2.5")}>
+                    <Headphones className="size-3.5" /><span className="hidden sm:inline">Listen</span>
+                  </Link>
+                )}
                 {t.kind !== "insight" && !locked && (
                   <Link href={t.kind === "reading" ? `/read/${t.id}` : `/practice/${t.id}`} className={cn(buttonVariants({ size: "sm", variant: t.completed ? "outline" : "default" }), "mt-0.5 hidden sm:inline-flex")}>
                     {t.kind === "reading" ? (t.completed ? "Re-read" : quizGate ? "Read + quiz" : "Read") : t.completed || archived ? "Review" : t.attempt_count > 0 ? "Continue" : "Start"} <ArrowRight className="size-3.5" />

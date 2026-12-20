@@ -276,3 +276,6 @@ export interface Habit {
     met: boolean;
   };
 }
+
+/** Hands-free lessons (GET /api/tasks/{id}/audio/script). */
+export interface AudioScript { kind: "reading" | "insight"; title: string; text: string; chars: number; server_audio: boolean; ready: boolean }

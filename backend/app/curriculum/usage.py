@@ -19,6 +19,8 @@ log = logging.getLogger(__name__)
 # USD per million tokens: (input, output). Reasoning tokens (reasoning models only) are billed as output.
 PRICES: dict[str, tuple[float, float]] = {
     "gpt-4o": (2.50, 10.00), "gpt-4o-2024-08-06": (2.50, 10.00), "gpt-4o-mini": (0.15, 0.60),
+    # text-to-speech (lesson audio): text in, audio tokens out
+    "gpt-4o-mini-tts": (0.60, 12.00), "tts-1": (0.0, 10.20), "tts-1-hd": (0.0, 20.40),  # $15 / $30 per million characters, at our chars->tokens ratio
 }  # from memory: verify against OpenAI's pricing page and add the models you use
 UNKNOWN_MODEL_PRICE = (10.0, 50.0)
 

@@ -87,6 +87,14 @@ class Settings(BaseSettings):
     max_submission_chars: int = 20000
     llm_max_repairs: int = 3  # re-prompts after a validation failure before giving up
     llm_daily_budget_usd: float = 1.0  # hard cap on estimated LLM spend per rolling 24h (typical use is ~$0.15/day)
+    # --- audio versions of lessons (app/curriculum/speech.py) ---
+    # The chapter is read by OpenAI text-to-speech (needs OPENAI_API_KEY) the first time you press Listen, then kept in the
+    # lesson_audio table. TTS_ENABLED=false (or no key) = the browser's own built-in voice reads it instead, free.
+    tts_enabled: bool = True
+    tts_model: str = "gpt-4o-mini-tts"  # or "tts-1" (cheaper, flatter) / "tts-1-hd"
+    tts_voice: str = "coral"  # alloy, ash, ballad, coral, echo, fable, nova, onyx, sage, shimmer, verse
+    tts_instructions: str = "You are a calm, friendly teacher reading a lesson aloud. Speak clearly at a relaxed pace, pause briefly between sections."
+    tts_timeout_seconds: float = 120.0
     llm_sdk_retries: int = 5  # SDK-level exponential backoff on 429/5xx/connection errors
     prompt_article_count: int = 50  # articles injected into the prompt
     candidate_window_days: int = 7
