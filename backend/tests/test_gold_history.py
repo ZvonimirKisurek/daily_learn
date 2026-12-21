@@ -208,3 +208,10 @@ def test_live_break_even_and_broker_fills(gold_db):  # noqa: F811
         assert out[name][0] == "closed" and out[name][1] == pytest.approx(2999 - ag.BY_NAME[name].slip)
         assert out[name][1] - rows[name][0] > -2                       # about the entry (less the slippage), not the -4 stop
     assert out["lowcost"][0] == "open"   # its stop is still 2996.50, and it never moved to break-even
+
+
+def test_the_live_book_trades_only_the_named_rules():
+    from app.gold import live
+    act = [{"rule": "donchian"}, {"rule": "range_breakout"}, {"rule": "session"}, {"rule": "trend"}]
+    assert [a["rule"] for a in live.live_rules(act, "range_breakout, session,trend")] == ["range_breakout", "session", "trend"]
+    assert live.live_rules(act, "") == act

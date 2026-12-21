@@ -187,6 +187,9 @@ class Settings(BaseSettings):
     # --- Gold (XAU/USD) intraday research + shadow book (app/gold). PAPER ONLY: no order is ever sent ---
     gold_tick_seconds: int = 5  # the shadow loop reads Gate's XAU_USDT best bid / ask this often
     gold_qty_oz: float = 1.0  # paper position size in ounces (1 oz ~ one 0.01-lot CFD)
+    # The rules the live paper book trades (comma-separated; empty = every active rule of the latest study). Since
+    # 2026-12-21 only the three that held up live: Donchian lost $232 on 69 lowcost paper trades after a +$2.21 backtest.
+    gold_live_rules: str = "range_breakout,session,trend"
     gold_alerts: bool = True  # Telegram ping (marked PAPER) when the realistic gold agent opens or closes a trade
     fred_api_key: str = ""  # free key from fred.stlouisfed.org: exact NFP / CPI release dates for the study
     # Optional: a broker's real XAU/USD quotes for the "lowcost" agent (an OANDA practice account is free; read-only

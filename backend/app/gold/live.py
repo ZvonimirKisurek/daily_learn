@@ -60,6 +60,12 @@ def new_signals(bars: gd.Bars, events, active: list[dict], now: float) -> list[t
     return out
 
 
+def live_rules(active: list[dict], keep: str) -> list[dict]:
+    """Only the rules named in GOLD_LIVE_RULES (all of them when it is empty)."""
+    names = {x.strip() for x in (keep or "").split(",") if x.strip()}
+    return [a for a in active if not names or a["rule"] in names]
+
+
 def add_pending(a: dict, s: gr.Signal, decided_at: int, qty: float) -> int:
     """One pending trade per agent; a rule trades a given minute once. Returns how many agents took it."""
     params = dict(a["params"], stop_d=s.stop, target_d=s.target, news=s.news, why=a.get("why"), overnight=s.overnight, be_d=s.be)
@@ -208,7 +214,7 @@ class Live:
                 log.exception("gold calendar sync failed")
         if now - self.active_at > 3600:
             self.active_at = now
-            self.active = research.latest_active()
+            self.active = live_rules(research.latest_active(), self.s.gold_live_rules)
         if not gr.spot_open(np.array([int(now)]))[0]:
             return 0  # spot gold is closed (daily break or weekend): Gate still quotes, but no new trades
         bars = gd.load_quote_bars(_utc(now) - LOOKBACK)
