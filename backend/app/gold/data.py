@@ -161,18 +161,21 @@ def stored_days(symbol: str, source: str = "dukascopy") -> set[date]:
 
 
 def backfill(http: httpx.Client, days: int = 1100, symbols=("XAUUSD", "EURUSD"), pause: float = 0.5,
-             give_up_after: int = 8) -> dict:
-    """Download the missing weekdays of the last `days` days (yesterday back), slowly, retrying when Dukascopy is busy.
-    Safe to re-run: it skips stored days, so a second run fills whatever the first could not get. After
-    `give_up_after` failed days in a row it stops that symbol (the server is throttling us) and says so."""
+             give_up_after: int = 8, start: date | None = None, end: date | None = None) -> dict:
+    """Download the missing weekdays of the last `days` days (yesterday back), or of [start, end) when given (the older
+    years for the holdout test, app/gold/holdout.py), slowly, retrying when Dukascopy is busy. Safe to re-run: it skips
+    stored days, so a second run fills whatever the first could not get. After `give_up_after` failed days in a row it
+    stops that symbol (the server is throttling us) and says so."""
     today = datetime.now(timezone.utc).date()
+    first = start or today - timedelta(days=days)
+    stop = min(end or today, today)
     out = {}
     for sym in symbols:
         have = stored_days(sym)
         n_days = n_rows = failed = streak = 0
         stopped = False
-        for k in range(days, 0, -1):
-            d = today - timedelta(days=k)
+        for k in range((stop - first).days):
+            d = first + timedelta(days=k)
             if d in have or d.weekday() == 5:  # Saturday: closed all day
                 continue
             try:

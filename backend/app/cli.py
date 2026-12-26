@@ -125,6 +125,7 @@ def _updown(args) -> int:
 
 def _gold(args) -> int:
     import json
+    from datetime import date
 
     import httpx
 
@@ -137,7 +138,11 @@ def _gold(args) -> int:
         with httpx.Client(timeout=30) as http:
             print("calendar:", cal.sync(http, s.fred_api_key))
             print("macro:", gd.sync_macro(http))
-            print("bars:", gd.backfill(http, days=args.days))
+            if args.start:
+                print("calendar since", args.start, ":", cal.sync(http, s.fred_api_key, since=date.fromisoformat(args.start), weekly=False))
+            print("bars:", gd.backfill(http, days=args.days, symbols=tuple(args.symbols.split(",")),
+                                       start=date.fromisoformat(args.start) if args.start else None,
+                                       end=date.fromisoformat(args.end) if args.end else None))
         return 0
     if args.cmd == "gold-research":
         r = research.run(months=args.months, save=args.save, with_ml=not args.no_ml)
@@ -150,6 +155,13 @@ def _gold(args) -> int:
         with httpx.Client(timeout=60) as http:
             r = history.run(http, do_backfill=args.backfill)
         print(history.report_text(r))
+        if args.json:
+            print(json.dumps(research._jsonable(r), indent=2, default=str))
+        return 0
+    if args.cmd == "gold-holdout":
+        from app.gold import holdout
+        r = holdout.run(start=date.fromisoformat(args.start), end=date.fromisoformat(args.end), venue=args.venue)
+        print(holdout.report_text(r))
         if args.json:
             print(json.dumps(research._jsonable(r), indent=2, default=str))
         return 0
@@ -260,6 +272,9 @@ def main() -> int:
     sub.add_parser("updown-daily", help="print today's daily plan (the morning message) without sending it")
     gb = sub.add_parser("gold-backfill", help="gold: download minute bid/ask history (Dukascopy), release calendar, FRED macro")
     gb.add_argument("--days", type=int, default=1100, help="how far back (default 1100 days, ~3 years; skips stored days)")
+    gb.add_argument("--from", dest="start", help="instead of --days: first day YYYY-MM-DD (e.g. 2011-01-01 for the holdout test)")
+    gb.add_argument("--to", dest="end", help="with --from: stop before this day YYYY-MM-DD")
+    gb.add_argument("--symbols", default="XAUUSD,EURUSD", help="comma-separated (the holdout test needs XAUUSD only)")
     gr_ = sub.add_parser("gold-research", help="gold: walk-forward study of the intraday rules after real costs (out of sample only)")
     gr_.add_argument("--months", type=int, default=24, help="test months (default 24; 12 more before them are used to choose)")
     gr_.add_argument("--save", action="store_true", help="save the report and the rules the shadow book should trade")
@@ -268,6 +283,11 @@ def main() -> int:
     gh = sub.add_parser("gold-history", help="gold: 20 years of daily candles, trend rules through bull and bear markets (out of sample)")
     gh.add_argument("--backfill", action="store_true", help="first download the yearly daily candles from Dukascopy (2003 on)")
     gh.add_argument("--json", action="store_true")
+    gho = sub.add_parser("gold-holdout", help="gold: every rule, settings fixed today, on 2011-2023 minute data no choice was made on")
+    gho.add_argument("--from", dest="start", default="2011-01-01", help="first day (needs gold-backfill --from first)")
+    gho.add_argument("--to", dest="end", default="2023-12-01", help="stop before this day (gold-research reads from Dec 2023 on)")
+    gho.add_argument("--venue", default="cfd", choices=["cfd", "gate", "etf"], help="cost model (default: a cheap broker)")
+    gho.add_argument("--json", action="store_true")
     gl = sub.add_parser("gold-live", help="gold: the shadow book on Gate XAU_USDT quotes (PAPER ONLY; its own container)")
     gl.add_argument("--once", action="store_true", help="one tick, printed, then exit")
     gt = sub.add_parser("gold-trades", help="gold: the three shadow agents' paper results per rule (same as /gold in Telegram)")
