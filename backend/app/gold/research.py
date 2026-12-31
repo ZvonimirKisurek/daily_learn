@@ -191,10 +191,10 @@ def ml_features(b: gd.Bars, events: np.ndarray, fx: gd.Bars | None = None, macro
             rows = macro.get(s) or []
             if len(rows) < 6:
                 continue
-            ds = np.array([(d - date(1970, 1, 1)).days for d, _ in rows])
+            ds = np.array([(gd.known_at(s, d) - date(1970, 1, 1)).days for d, _ in rows])  # when it was published, not the day it is about
             vs = np.array([v for _, v in rows])
             chg = np.r_[np.zeros(5), vs[5:] - vs[:-5]] if s == "DFII10" else np.r_[np.zeros(5), (vs[5:] / vs[:-5] - 1) * 100]
-            j = np.searchsorted(ds, day, side="left") - 1  # strictly before today: yesterday's value at the earliest
+            j = np.searchsorted(ds, day, side="right") - 1
             cols[name] = np.where(j >= 0, chg[np.maximum(j, 0)], 0.0)
         groups["macro"] = [c for c in ("real_yield_5d", "dollar_5d") if c in cols]
     names = list(cols)

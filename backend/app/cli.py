@@ -176,6 +176,29 @@ def _gold(args) -> int:
     return 0
 
 
+def _gold_deep(args) -> int:
+    """The deep gold model. Everything but "status" and "backfill" needs PyTorch: run it in the gold-deep container."""
+    from datetime import date, datetime, timezone
+
+    def day(x: str | None) -> datetime | None:
+        return datetime.combine(date.fromisoformat(x), datetime.min.time(), timezone.utc) if x else None
+
+    if args.what == "status":
+        from app.gold.deep import status
+        print(status.report(tz=get_settings().bitcoin_bet_timezone))
+    elif args.what == "backfill":
+        from app.gold.deep import sources, world
+        print("days of world news stored:", sources.backfill_world(day(args.start).date() if args.start else world.FIRST_DAY, date.today(), procs=args.procs or 2) // 24)
+    elif args.what == "study":
+        from app.gold.deep import study
+        r = study.run(args.source, day(args.start), day(args.end), args.months, args.save, not args.no_lessons, procs=args.procs)
+        print(study.report_text(r) if r["status"] == "done" else r["note"])
+    else:
+        from app.gold.deep import brain
+        brain.run_forever()
+    return 0
+
+
 def _dry_run(only: list[str] | None, track: str | None = None) -> int:
     """Fetch + parse every source without touching the DB or OpenAI. Doubles as a source-liveness check."""
     from app.ingestion.pipeline import fetch_all
@@ -290,6 +313,16 @@ def main() -> int:
     gho.add_argument("--json", action="store_true")
     gl = sub.add_parser("gold-live", help="gold: the shadow book on Gate XAU_USDT quotes (PAPER ONLY; its own container)")
     gl.add_argument("--once", action="store_true", help="one tick, printed, then exit")
+    gd_ = sub.add_parser("gold-deep", help="gold: the deep learning model (PAPER ONLY; its own container, see docs/GOLD_DEEP.md)")
+    gd_.add_argument("what", choices=["live", "study", "status", "backfill"],
+                     help="live: decide and learn for ever; study: test on unseen history; status: what it wants and why; backfill: the world news since 2015")
+    gd_.add_argument("--source", choices=["db", "binance"], default="db", help="study: the stored history, or a public archive (no backfill needed)")
+    gd_.add_argument("--from", dest="start", default=None, help="study: first unseen day (default two years into the history); backfill: first day")
+    gd_.add_argument("--to", dest="end", default=None, help="study: stop before this day")
+    gd_.add_argument("--months", type=int, default=6, help="study: train a new network every so many months")
+    gd_.add_argument("--no-lessons", action="store_true", help="study: skip the version that learns every day (much faster)")
+    gd_.add_argument("--procs", type=int, default=None, help="how many processor cores to use")
+    gd_.add_argument("--save", action="store_true", help="study: keep the record; the live model starts with the trust it earned")
     gt = sub.add_parser("gold-trades", help="gold: the three shadow agents' paper results per rule (same as /gold in Telegram)")
     gt.add_argument("--days", type=float, default=30)
     tg = sub.add_parser("telegram-test", help="send a test message to your Telegram chat")
@@ -414,6 +447,8 @@ def main() -> int:
         return 0
     if args.cmd == "regenerate-lessons":
         return _regenerate_lessons(args)
+    if args.cmd == "gold-deep":
+        return _gold_deep(args)
     if args.cmd.startswith("gold-"):
         return _gold(args)
     if args.cmd.startswith(("updown-", "audit-")) or args.cmd == "telegram-test":

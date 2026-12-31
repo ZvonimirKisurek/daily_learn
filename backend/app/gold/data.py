@@ -309,6 +309,30 @@ def load_quote_bars(since: datetime) -> Bars:
 
 
 # ----------------------------------------------------------------------------------------------- FRED (daily macro)
+COT_LATE = (  # US government shutdowns: these reports came out weeks late (cftc.gov announcements)
+    (date(2013, 10, 1), date(2013, 10, 29), date(2013, 11, 9)),
+    (date(2018, 12, 24), date(2019, 2, 26), date(2019, 3, 9)),
+    (date(2025, 9, 30), date(2025, 12, 16), date(2025, 12, 24)))
+
+
+def known_at(series: str, d: date) -> date:
+    """The first UTC day a value dated `d` may be used: when the public could read it. It leans late on purpose: a day too
+    late costs little, a day too early is cheating."""
+    if series.startswith("COT_"):
+        for a, b, out in COT_LATE:
+            if a <= d <= b:
+                return out
+        return d + timedelta(days=5 if d >= date(2026, 12, 14) else 7)   # out 2-3 days later; more with a holiday
+    if series.startswith("RES_"):
+        return (d.replace(day=1) + timedelta(days=32)).replace(day=1) + timedelta(days=75)  # two months in arrears
+    if series == "DTWEXBGS":                      # the Fed's H.10: every Monday for the week before (Tuesday after a holiday)
+        return d + timedelta(days=7 - d.weekday() + 2)
+    n = d + timedelta(days=1)                     # H.15 and the volatility indexes: the next business day, in the evening
+    while n.weekday() >= 5:
+        n += timedelta(days=1)
+    return n + timedelta(days=1)
+
+
 def fred_series(http: httpx.Client, series: str) -> list[tuple[date, float]]:
     r = http.get(FRED_CSV.format(series=series), headers=UA, timeout=30)
     r.raise_for_status()

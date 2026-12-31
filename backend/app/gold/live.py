@@ -260,7 +260,8 @@ class Live:
 def alert_text(e: dict, tz: str = "Europe/Berlin") -> str:
     side = "BUY (long)" if e["side"] > 0 else "SELL (short)"
     if e["event"] == "open":
-        until = e["close_by"].astimezone(ZoneInfo(tz)).strftime("%H:%M") if e.get("close_by") else "?"
+        far = e.get("close_by") and e["close_by"] - datetime.now(timezone.utc) > timedelta(hours=20)   # a trade of days needs the day
+        until = e["close_by"].astimezone(ZoneInfo(tz)).strftime("%a %d %b %H:%M" if far else "%H:%M") if e.get("close_by") else "?"
         return (f"[PAPER] Gold {e['rule']}: {side} 1 oz at {e['price']:.2f} on Gate XAU_USDT. Stop {e['stop']:.2f}, "
                 f"out by {until} at the latest. Shadow trade only; /gold for the three agents.")
     return (f"[PAPER] Gold {e['rule']}: {side} closed on {e['event']} at {e['price']:.2f} "

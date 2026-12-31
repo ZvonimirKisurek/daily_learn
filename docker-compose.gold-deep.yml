@@ -1,0 +1,10 @@
+# The deep gold model (PAPER ONLY), next to the services of docker-compose.prod.yml. It has a file of its own so that a
+# pull never collides with the server's local changes to that one. Start or update it with BOTH files:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.gold-deep.yml up -d --build gold-deep
+services:
+  gold-deep:
+    build: {context: ./backend, dockerfile: Dockerfile.deep}
+    env_file: .env
+    restart: unless-stopped
+    cpus: 2         # it trains for a minute or two a week; the rest of the server keeps running meanwhile
+    mem_limit: 3g

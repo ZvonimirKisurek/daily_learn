@@ -49,6 +49,7 @@ Reply with:
 - /shadow: how the bot's own (shadow) trades did; /stop and /go switch auto-trading off and on
 - /agents: the three shadow agents (pessimistic, realistic, optimistic) side by side
 - /gold: the three gold shadow agents (paper day trades on Gate XAU_USDT) and the latest gold study
+- /deep: the deep learning gold model (paper): what it wants now and why, its record, and who is buying or selling gold reserves
 - /mute, /unmute: stop or restart the BTC signal pings and shadow-trade results (the 9:00 report still comes); /mute gold, /unmute gold for the gold pings
 - /reset 20: start the bankroll fresh after a deposit or withdrawal
 - /users, /approve ID, /block ID: who else may use me
@@ -56,7 +57,7 @@ Reply with:
 Anything else: ask me in plain words.
 
 PAPER signals come from a model that has not proven itself yet: practice only, no real money."""
-OWNER_ONLY = {"/shadow", "shadow", "/agents", "agents", "/gold", "gold", "/mute", "/unmute", "/mute gold", "/unmute gold", "/stop", "stop trading", "/go", "go", "/users", "users"}
+OWNER_ONLY = {"/shadow", "shadow", "/agents", "agents", "/gold", "gold", "/deep", "deep", "/mute", "/unmute", "/mute gold", "/unmute gold", "/stop", "stop trading", "/go", "go", "/users", "users"}
 GUEST_FEES = "- /fees, /pay, /paid <tx hash>: your fee ({rate:g}% of the profit on each winning bet) and how to pay it"
 DISCLAIMER = ("This is an experimental model, not financial advice. You place every bet yourself, with your own money: only bet "
               "what you can afford to lose. Polymarket is not allowed in every country; check yours.")
@@ -65,7 +66,7 @@ DISCLAIMER = ("This is an experimental model, not financial advice. You place ev
 def help_text(s: Settings, guest: bool) -> str:
     if not guest:
         return HELP
-    lines = [ln for ln in HELP.splitlines() if not ln.startswith(("- /shadow", "- /agents", "- /gold", "- /mute", "- /users", "- /fees"))]
+    lines = [ln for ln in HELP.splitlines() if not ln.startswith(("- /shadow", "- /agents", "- /gold", "- /deep", "- /mute", "- /users", "- /fees"))]
     if s.fees_enabled:
         at = next(i for i, ln in enumerate(lines) if ln.startswith("- /reset"))
         lines.insert(at + 1, GUEST_FEES.format(rate=s.fee_rate * 100))
@@ -369,6 +370,12 @@ def handle(s: Settings, text: str, now: datetime | None = None, chat: str | None
             return "The gold agents are not set up yet: apply migrations 24 and 26 and start the gold container."
         except psycopg.errors.UndefinedColumn:
             return "The gold agents need migration 26 (gold_agents) applied."
+    if t in ("/deep", "deep"):
+        from app.gold.deep import status as gold_deep
+        try:
+            return gold_deep.report(tz=s.bitcoin_bet_timezone)
+        except psycopg.errors.UndefinedTable:
+            return "The deep gold model is not set up yet: apply migration 32 and start its container (docs/GOLD_DEEP.md)."
     if m := re.fullmatch(rf"/?reset\s+{NUM}", t):
         st = bankroll.record(_num(m.group(1)), s, source="telegram", reset=True, note="reset from Telegram", chat=chat)
         return f"Fresh start: ${st['balance']:.2f}, all of it active, vault at $0. Your best is now ${st['peak']:.2f}."
