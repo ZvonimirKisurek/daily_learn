@@ -237,10 +237,10 @@ def token_hours(http: httpx.Client, symbol: str, first: date, last: date) -> np.
         return np.array(sorted({r[0]: r for rows in ex.map(get, urls) for r in rows}.values()))
 
 
-def archive_raw(gold: np.ndarray, eur: np.ndarray, world: tuple[np.ndarray, np.ndarray] | None) -> ft.Raw:
+def archive_raw(gold: np.ndarray, eur: np.ndarray, world: tuple[np.ndarray, np.ndarray] | None, slow: dict | None = None) -> ft.Raw:
     """Gold candles with a broker's usual spread (about $0.50 at $3,700)."""
     ev = [e["at"].timestamp() for e in cal.fomc_events() + cal.first_fridays(date(2020, 1, 1), date.today() + timedelta(days=60))]
-    return ft.Raw(sc.candle_bars(gold, 1.4e-4), eur=(eur[:, 0].astype(np.int64) + ft.HOUR, eur[:, 4]), events=np.array(ev, np.int64), world=world)
+    return ft.Raw(sc.candle_bars(gold, 1.4e-4), eur=(eur[:, 0].astype(np.int64) + ft.HOUR, eur[:, 4]), events=np.array(ev, np.int64), world=world, **sc.slow_inputs(slow or {}))
 
 
 def archive_history(now: datetime) -> ft.Raw:
@@ -250,7 +250,8 @@ def archive_history(now: datetime) -> ft.Raw:
         w = None
     with httpx.Client() as http:
         gold, eur = (token_hours(http, x, date(2020, 8, 1), now.date() - timedelta(days=1)) for x in ("PAXGUSDT", "EURUSDT"))
-    return archive_raw(gold, eur, w if w is not None and len(w[0]) else None)
+        slow = {k: v for series in sc.fetch_slow(http).values() for k, v in series.items()}
+    return archive_raw(gold, eur, w if w is not None and len(w[0]) else None, slow)
 
 
 # ------------------------------------------------------------------------------------------------ the whole study
@@ -262,14 +263,18 @@ def run(source: str = "db", first: datetime | None = None, last: datetime | None
         return {"status": "no data", "note": f"Only {len(data)} hours of gold history, two years needed: run gold-backfill --from 2011-01-01 first."}
     begin = datetime.fromtimestamp(int(data.t[0]), timezone.utc)
     first = first or datetime(begin.year + 2, begin.month, 1, tzinfo=timezone.utc)
+    if min(int(data.t[-1]), (last or now).timestamp()) <= first.timestamp():
+        return {"status": "no data", "note": f"The gold history ends {datetime.fromtimestamp(int(data.t[-1]), timezone.utc):%Y-%m-%d}: there is nothing to test after {first:%Y-%m-%d}."}
     wf = walk_forward(data, cfg, first, last or now, months, daily, procs=procs or min(4, max(1, (os.cpu_count() or 2) // 2)))
     r = judge(data, wf) | {"status": "done", "source": source}
     f = wf["learning" if daily else "frozen"]
-    r["record"] = gn.record_of(np.column_stack([f["book"], f["net"]]), data.out[f["idx"], 1], f["drift"])
+    week = data.out[f["idx"], 1]
+    r["record"] = gn.record_of(np.column_stack([f["book"], f["net"]]), week, f["drift"])
+    r["until"] = int(data.t[f["idx"][np.isfinite(week)]].max(initial=0))     # the live record goes on from the first week not judged here
     if save:
         with get_pool().connection() as conn:
             conn.execute("insert into gold_deep_model (kind, metrics, weights) values ('study', %s, '')",
-                         (Jsonb({"record": r["record"], "summary": summary(r), "report": report_text(r)}),))
+                         (Jsonb({"record": r["record"], "until": r["until"], "summary": summary(r), "report": report_text(r)}),))
     return r
 
 

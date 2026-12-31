@@ -82,9 +82,10 @@ def record() -> dict[str, np.ndarray]:
     return {k: np.array([np.nan if r[k] is None else r[k] for r in rows], float) for k in ("t", "book", "net", "net_daily", "net_weekly", "drift", "week")}
 
 
-def trust_now(rec: dict[str, np.ndarray], start: list[float] | None) -> np.ndarray:
-    """The trust in (books, network) from the study's record and every live forecast whose week is over."""
-    return gn.trust_after(np.column_stack([rec["book"], rec["net"]]), rec["week"], rec["drift"], start)
+def trust_now(rec: dict[str, np.ndarray], exam: dict | None) -> np.ndarray:
+    """The trust in (books, network) from the last saved study and every live forecast made since, once its week is over."""
+    m = rec["t"] > (exam or {}).get("until", 0)
+    return gn.trust_after(np.column_stack([rec["book"], rec["net"]])[m], rec["week"][m], rec["drift"][m], (exam or {}).get("record"))
 
 
 def lessons_help(rec: dict[str, np.ndarray], now: int) -> bool | None:
@@ -142,7 +143,7 @@ class Brain:
         self.at: dict[str, float] = {}             # when each job last ran
         self.hour_done = 0
         self.bars = self.news = None               # the stored history: hour bars and world news, refreshed once a day
-        self.now_id, self.now_net, self.week_id, self.week_net, self.start = None, None, None, None, None
+        self.now_id = self.now_net = self.week_id = self.week_net = None
 
     # ---------------------------------------------------------------- data
     def data(self, now: datetime) -> ft.Data:
@@ -175,8 +176,7 @@ class Brain:
     # ---------------------------------------------------------------- learning
     def load(self, data: ft.Data) -> bool:
         """The live network and the weekend network it grew from; False when there is none that fits this code."""
-        now, week, first = load_model(), load_model("weekly"), load_model_metrics("study")
-        self.start = (first or {}).get("record")
+        now, week = load_model(), load_model("weekly")
         if not week or not week[1].fits(data):
             return False
         self.week_id, self.week_net, _ = week
@@ -229,7 +229,7 @@ class Brain:
         rec = record()
         helps = lessons_help(rec, int(data.t[i]))
         f, m = (both[1], self.week_net) if helps is False else (both[0], self.now_net)
-        trust = trust_now(rec, self.start)
+        trust = trust_now(rec, load_model_metrics("study"))
         p = float(gn.stance(np.array([f["book"][0], f["net"][0]]), trust))
         lost = lost_stops(now)
         price, vol = float(data.bars.mid[i]), float(data.vol[i])

@@ -82,24 +82,33 @@ year near $3,520).
 
 ## Does it work?
 
-Not proven. Tested on the hourly price of a gold token (PAX Gold, 2020 to 2026) with euro / dollar and the world news; the
-network always traded half a year it had not seen. Same risk for every row, after costs, every fill an hour late:
+Not proven. Tested on the hourly price of a gold token (PAX Gold, 2020 to 2026) with euro / dollar, the world news, rates,
+futures positions and country reserves; the network always traded half a year it had not seen. Same risk for every row, after
+costs, every fill an hour late:
 
-| Return per unit of risk (Sharpe) | Jul 2022 to Dec 2024, used for choosing the design | 2025 and 2026, looked at once |
+| Return per unit of risk (Sharpe) | Jul 2022 to Dec 2024, used for choosing the design | 2025 and 2026 |
 |---|---|---|
-| Network that learns every day | 0.12 | 1.60 |
+| Network that learns every day | -0.03 | 1.68 |
+| Network without the daily lessons | 0.26 | 1.64 |
 | The books' trend rule alone | 0.18 | 1.68 |
 | Holding gold | 0.37 | 0.83 |
 
-- **The good 2025 is the trend's, not the network's.** What the network adds has t 1.0 (2 or more would be skill), and -0.8 in
+- **The good 2025 is the trend's, not the network's.** What the network adds has t 1.5 (2 or more would be skill), and -0.5 in
   the years before. That gold trended strongly in 2025 was known when the trend was chosen as the starting point, so that
   column is no blind test of the trend either.
+- This is the second look at 2025 and 2026. The first, before rates, positions and reserves could be read, gave 1.60 against
+  1.68 for the rule (t 1.0). Nothing was changed because of either.
+- **Daily lessons have not shown that they help**: worse than no lessons in 2022-2024 (with fewer inputs a little better), about
+  the same after. That is why the live loop keeps a network without lessons next to it and drops the lessons when they do worse
+  over 60 days.
 - About 8 designs were tried on 2022-2024. Larger networks learned the past (correlation 0.44) and not the future (0.02).
-- As trades: 48 on a low-cost broker, 54% won, +$18 per ounce on average, t 0.58: too few to judge.
+- As trades: 47 on a low-cost broker, 53% won, +$23 per ounce on average, t 0.7: too few to judge.
 - News: over 1,640 days, none of 38 topics told gold's direction on the same or the next day beyond luck (best t 2.6, the bar
   for 38 tries is 3.2). How much the press writes about a war does not say which way gold goes.
-- Not tested here: rates, futures positions and country reserves (their servers were not reachable), and gold before 2020.
-  `gold-deep study --save` on the server does that; `/deep` then shows its verdict.
+- Not tested here: gold before 2020, and two live readers whose servers did not answer the test machine (Dukascopy, which your
+  server already uses, and the GDELT headline search). Countries revise their reserves later, so the past looks a little
+  cleaner here than it was at the time. `gold-deep study --save` on the server tests the longer history; `/deep` then shows its
+  verdict.
 
 ## Limits
 

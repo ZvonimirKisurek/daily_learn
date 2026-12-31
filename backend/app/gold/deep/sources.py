@@ -129,7 +129,12 @@ NAMES = {"USA": "United States", "DEU": "Germany", "ITA": "Italy", "FRA": "Franc
          "JPN": "Japan", "TUR": "Türkiye", "NLD": "Netherlands", "POL": "Poland", "UZB": "Uzbekistan", "KAZ": "Kazakhstan", "GBR": "United Kingdom", "CZE": "Czechia",
          "HUN": "Hungary", "SGP": "Singapore", "PHL": "Philippines", "BRA": "Brazil", "SRB": "Serbia", "EGY": "Egypt", "QAT": "Qatar", "IRQ": "Iraq",
          "SAU": "Saudi Arabia", "ARE": "UAE", "TWN": "Taiwan", "PRT": "Portugal", "LBN": "Lebanon", "ESP": "Spain", "AUT": "Austria", "BEL": "Belgium",
-         "THA": "Thailand", "KOR": "South Korea", "GRC": "Greece", "ROU": "Romania", "BGR": "Bulgaria", "ZAF": "South Africa", "MEX": "Mexico"}
+         "THA": "Thailand", "KOR": "South Korea", "GRC": "Greece", "ROU": "Romania", "BGR": "Bulgaria", "ZAF": "South Africa", "MEX": "Mexico",
+         "GEO": "Georgia", "KGZ": "Kyrgyzstan", "MNG": "Mongolia", "KHM": "Cambodia", "GHA": "Ghana", "JOR": "Jordan", "AZE": "Azerbaijan", "ARG": "Argentina", "PER": "Peru",
+         "BOL": "Bolivia", "COL": "Colombia", "VEN": "Venezuela", "SVK": "Slovakia", "FIN": "Finland", "SWE": "Sweden", "DNK": "Denmark", "AUS": "Australia", "PAK": "Pakistan",
+         "BGD": "Bangladesh", "LKA": "Sri Lanka", "NPL": "Nepal", "MMR": "Myanmar", "MYS": "Malaysia", "IDN": "Indonesia", "KWT": "Kuwait", "LBY": "Libya", "DZA": "Algeria",
+         "NGA": "Nigeria", "KEN": "Kenya", "TZA": "Tanzania", "UGA": "Uganda", "ZWE": "Zimbabwe", "BIH": "Bosnia and Herzegovina", "MKD": "North Macedonia", "ALB": "Albania",
+         "HRV": "Croatia", "UKR": "Ukraine", "BLR": "Belarus", "LTU": "Lithuania", "LVA": "Latvia", "IRL": "Ireland", "TJK": "Tajikistan", "IRN": "Iran"}
 
 
 def movers(res: dict[str, list[tuple[date, float]]], n: int = 5) -> dict:
@@ -244,7 +249,7 @@ def headlines(http: httpx.Client, now: datetime | None = None, pause: float = 6.
         if k:
             time.sleep(pause)
         try:
-            got += search_items(http.get(DOC_URL, params={"query": q, "mode": "artlist", "format": "json", "timespan": "1d", "maxrecords": 100, "sort": "datedesc"},
+            got += search_items(http.get(DOC_URL, params={"query": q, "mode": "ArtList", "format": "json", "timespan": "1d", "maxrecords": 100, "sort": "DateDesc"},
                                          headers=gd.UA, timeout=30).raise_for_status().json())
         except (httpx.HTTPError, ValueError) as exc:   # "too many requests" comes as plain text
             log.warning("gold headlines, search: %r", exc)
@@ -351,15 +356,32 @@ def sync_world(http: httpx.Client, now: datetime) -> list[dict]:
     return fresh(address_items(golds), now)
 
 
-def sync_slow(http: httpx.Client) -> dict:
-    """Macro, positions and reserves. One source failing never stops the others: its group is just masked when old."""
+def fetch_slow(http: httpx.Client) -> dict[str, dict[str, list[tuple[date, float]]]]:
+    """Rates and fear indexes, futures positions, reserves: {source: {series: rows}}. One source failing never stops the
+    others: its inputs are just masked once they are old."""
     out: dict = {}
     for name, get in (("macro", lambda: {s: gd.fred_series(http, s) for s in ft.MACRO}), ("positions", lambda: cot(http)), ("reserves", lambda: reserves(http))):
         try:
-            out[name] = save_series(get())
+            out[name] = get()
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             log.warning("gold %s: %r", name, exc)
-            out[name] = f"failed: {type(exc).__name__}"
+            out[name] = {}
+    return out
+
+
+def sync_slow(http: httpx.Client) -> dict:
+    return {name: save_series(series) if series else "failed" for name, series in fetch_slow(http).items()}
+
+
+def slow_inputs(series: dict[str, list[tuple[date, float]]]) -> dict:
+    """The parts of ft.Raw that come from dated series, each value from the day it was public."""
+    out: dict = {"macro": {s: as_known(s, series[s]) for s in ft.MACRO if series.get(s)}}
+    if series.get("COT_NET"):
+        k, net = as_known("COT_NET", one_a_week(series["COT_NET"]))
+        out["cot"] = (k, net, as_known("COT_OI", one_a_week(series["COT_OI"]))[1])
+    k, f = reserve_features({s: v for s, v in series.items() if s.startswith("RES_")})
+    if len(k):
+        out["reserves"] = (k, f)
     return out
 
 
@@ -425,15 +447,9 @@ def load_raw(since: datetime, now: datetime, bars: tuple[gd.Bars, gd.Bars] | Non
             eur = join(eur, live_eur(http, top))
         except (httpx.HTTPError, ValueError, IndexError) as exc:   # the dollar inputs are masked until it is back
             log.warning("EUR/USD now: %r", exc)
-    macro = {s: as_known(s, v[s]) for s in ft.MACRO if (v := load_series(s)).get(s)}
-    c = load_series("COT_")
-    cot_ = None
-    if c.get("COT_NET"):
-        k, net = as_known("COT_NET", one_a_week(c["COT_NET"]))
-        cot_ = (k, net, as_known("COT_OI", one_a_week(c["COT_OI"]))[1])
-    res = reserve_features(load_series("RES_"))
+    slow = {k: v for prefix in (*ft.MACRO, "COT_", "RES_") for k, v in load_series(prefix).items()}
     with get_pool().connection() as conn:
         h = conn.execute("select extract(epoch from seen_at)::bigint as t, score from gold_news where kind in ('official', 'driver') and seen_at < %s order by seen_at", (top,)).fetchall()
     ev = np.array([int(e["at"].timestamp()) for e in cal.load(since, now + timedelta(days=40))], np.int64)
-    return ft.Raw(gold, eur=(eur.t + ft.HOUR, eur.mid) if len(eur) else None, events=ev, macro=macro, cot=cot_, reserves=res if len(res[0]) else None,
+    return ft.Raw(gold, eur=(eur.t + ft.HOUR, eur.mid) if len(eur) else None, events=ev, **slow_inputs(slow),
                   world=news or load_world(since - timedelta(days=100)), headlines=(np.array([r["t"] for r in h], np.int64), np.array([r["score"] for r in h], float)))

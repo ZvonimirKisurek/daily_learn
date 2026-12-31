@@ -242,6 +242,21 @@ def test_positions_and_reserves_are_parsed():
     assert sc.one_a_week([(date(2026, 12, 21), 1.0), (date(2026, 12, 23), 2.0), (date(2026, 12, 28), 3.0)]) == [(date(2026, 12, 23), 2.0), (date(2026, 12, 28), 3.0)]
 
 
+def test_one_failing_source_does_not_stop_the_others(monkeypatch):
+    days = [date(2026, 1, 5) + timedelta(days=7 * k) for k in range(30)]
+    monkeypatch.setattr(sc, "cot", lambda http: {"COT_NET": [(d, 0.4) for d in days], "COT_OI": [(d, 4e5) for d in days]})
+    monkeypatch.setattr(gd, "fred_series", lambda http, s: [(d, 2.0) for d in days])
+
+    def down(http):
+        raise httpx.ConnectError("down")
+    monkeypatch.setattr(sc, "reserves", down)
+    got = sc.fetch_slow(httpx.Client())
+    assert got["reserves"] == {} and set(got["macro"]) == set(ft.MACRO)
+    x = sc.slow_inputs({k: v for series in got.values() for k, v in series.items()})
+    assert set(x) == {"macro", "cot"} and len(x["cot"][0]) == len(x["cot"][1]) == len(x["cot"][2]) == 30
+    assert sc.slow_inputs({}) == {"macro": {}}
+
+
 def test_who_holds_buys_and_sells():
     months = [date(2025 + (m // 12), m % 12 + 1, 1) for m in range(15)]
     res = {"RES_USA": [(m, 8133.0) for m in months], "RES_POL": [(m, 400.0 + 10 * k) for k, m in enumerate(months)],
@@ -424,6 +439,21 @@ def test_the_loop_decides_trades_learns_and_reports(deep_db, monkeypatch):
 
 
 @pytest.mark.integration
+def test_the_live_trust_goes_on_where_the_saved_study_stopped(deep_db, monkeypatch):
+    pytest.importorskip("torch")
+    from app.gold.deep import brain, net as gn, study
+    raw = raw_of(2 * ft.YEAR + 900)
+    monkeypatch.setattr(sc, "load_raw", lambda first, last: raw)
+    first, last = datetime(2026, 9, 1, tzinfo=timezone.utc), datetime(2027, 3, 1, tzinfo=timezone.utc)
+    assert study.run(first=last)["status"] == "no data"
+    r = study.run(first=first, last=last, save=True, daily=False, cfg=gn.Config(steps=3, seeds=1), procs=1)
+    exam, d = brain.load_model_metrics("study"), ft.build(raw)
+    assert r["status"] == "done" and exam["record"] == pytest.approx(r["record"]) and exam["record"][0] > 0
+    assert exam["until"] == d.t[np.isfinite(d.out[:, 1])][-1]
+    assert "Test on unseen history" in status.report()
+
+
+@pytest.mark.integration
 def test_learning_has_to_prove_itself_and_losses_pause_it(deep_db):
     pytest.importorskip("torch")
     from app.gold.deep import brain
@@ -432,6 +462,9 @@ def test_learning_has_to_prove_itself_and_losses_pause_it(deep_db):
     y = np.random.default_rng(0).normal(size=n)
     rec = {"t": T0 + 3600.0 * np.arange(n), "book": np.zeros(n), "drift": np.zeros(n), "week": y, "net": y, "net_daily": y, "net_weekly": -y}
     assert brain.lessons_help(rec, now) is True
+    alone, mid = brain.trust_now({**rec, "net": 5 * y}, None), {"record": [0.0] * 5, "until": rec["t"][299]}
+    half = brain.trust_now({**rec, "net": 5 * y, "week": np.where(np.arange(n) < 300, -y, y)}, mid)     # what the study covered is not counted twice
+    assert alone[1] > half[1] > 0.5
     assert brain.lessons_help({**rec, "net_daily": -y, "net_weekly": y}, now) is False
     assert brain.lessons_help({**rec, "week": np.full(n, np.nan)}, now) is None
     assert not brain.sane({"net": np.array([9.0])}) and not brain.sane({"net": np.array([np.nan])}) and brain.sane({"net": np.array([0.3])})
