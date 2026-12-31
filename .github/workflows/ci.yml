@@ -72,3 +72,8 @@ jobs:
           cp .env.example .env
           docker compose -f docker-compose.prod.yml config -q
           docker compose -f docker-compose.prod.yml -f docker-compose.gold-deep.yml config -q
+          # a server with its own database sets the address per service: the gold model must get the worker's
+          sed 's#^    environment: {REDIS_URL#    environment: {DATABASE_URL: "postgresql://db-check", REDIS_URL#' docker-compose.prod.yml > compose-check.yml
+          sed 's#docker-compose.prod.yml, service#compose-check.yml, service#' docker-compose.gold-deep.yml > compose-check-deep.yml
+          docker compose -f compose-check.yml -f compose-check-deep.yml config gold-deep | grep -q 'DATABASE_URL: postgresql://db-check'
+          rm compose-check.yml compose-check-deep.yml
