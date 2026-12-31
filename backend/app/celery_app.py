@@ -52,6 +52,8 @@ app.conf.update(
         "updown-train": {"task": "app.tasks.updown_train", "schedule": crontab(minute=25, hour="*/3")},
         # Gold: yesterday's bars + calendar + macro at 05:40 UTC; the walk-forward study re-runs on Sundays.
         "gold-daily": {"task": "app.tasks.gold_daily", "schedule": crontab(minute=40, hour=5)},
+        # Tells the owner on Telegram when the gold containers have gone silent (app/gold/watch.py).
+        "gold-watch": {"task": "app.tasks.gold_watch", "schedule": crontab(minute="7,22,37,52")},
         "bitcoin-daily-insight": {"task": "app.tasks.generate_bitcoin_daily_insight", "schedule": crontab(minute=0, hour=9)},
     },
 )

@@ -159,6 +159,14 @@ def gold_daily_task() -> dict:
     return out
 
 
+@app.task(name="app.tasks.gold_watch", soft_time_limit=120)
+def gold_watch_task() -> dict:
+    """Telegram alarm when the live gold prices, the deep model or the price history stop. See app/gold/watch.py."""
+    from app.gold import watch
+
+    return watch.run()
+
+
 @app.task(name="app.tasks.prune_old_data")
 def prune_old_data_task() -> dict:
     from app.maintenance import prune

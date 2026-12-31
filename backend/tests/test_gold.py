@@ -228,6 +228,26 @@ def test_first_fridays_and_forexfactory_titles():
     assert cal.ff_kind("FOMC Statement") == "fomc" and cal.ff_kind("ISM Services PMI") == "other"
 
 
+def test_release_days_are_real_ones_where_published():
+    assert cal.first_fridays(date(2021, 1, 1), date(2021, 1, 31))[0]["at"].date() == date(2021, 1, 8)     # not on New Year's Day
+    assert cal.first_fridays(date(2027, 1, 1), date(2027, 12, 31)) == []
+    ev = cal.bls_events()
+    assert len(ev) == 24 and date(2027, 1, 8) in {e["at"].date() for e in ev if e["kind"] == "nfp"}
+    assert {date.fromisoformat(d).weekday() for d in cal.BLS_DAYS["nfp"]} == {4} and {date.fromisoformat(d).weekday() for d in cal.FOMC_DAYS} <= {2, 3}
+
+
+def test_gold_is_closed_on_its_holidays():
+    from datetime import datetime, timezone
+
+    def is_open(*a):
+        return bool(gr.spot_open(np.array([int(datetime(*a, tzinfo=timezone.utc).timestamp())]))[0])
+    assert is_open(2026, 12, 31, 21) and not is_open(2026, 12, 31, 23, 30) and not is_open(2027, 1, 1, 15)   # New Year, from 18:00 New York
+    assert not is_open(2026, 4, 3, 14) and is_open(2026, 4, 2, 14) and is_open(2026, 4, 5, 23)               # Good Friday 2026
+    assert not is_open(2024, 12, 25, 12) and is_open(2024, 12, 25, 23, 30) and is_open(2024, 12, 26, 12)
+    easters = {2000: (4, 21), 2008: (3, 21), 2019: (4, 19), 2024: (3, 29), 2027: (3, 26), 2038: (4, 23)}
+    assert all((date(y, *d) - date(1970, 1, 1)).days in gr.closed_days(y) for y, d in easters.items())
+
+
 def test_forexfactory_feed_keeps_timed_high_impact_usd_only():
     feed = [{"title": "Non-Farm Employment Change", "country": "USD", "date": "2026-12-04T08:30:00-05:00", "impact": "High", "forecast": "50K"},
             {"title": "Bank Holiday", "country": "USD", "date": "2026-12-25T00:00:00-05:00", "impact": "High"},
@@ -473,3 +493,54 @@ def test_morning_report_has_every_btc_and_gold_agent(gold_db):
     text = "\n".join(parts)
     assert "Shadow agents" in text and "Gold shadow agents" in text
     assert "PESSIMISTIC" in text and "OPTIMISTIC" in text
+
+
+# ----------------------------------------------------------------------------------------------- the alarm
+@pytest.mark.integration
+def test_the_alarm_tells_once_and_says_when_it_is_over(gold_db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app import assistant
+    from app.config import Settings
+    from app.gold import watch
+
+    sent = []
+
+    class Bot:
+        def notify(self, text, chat=None):
+            sent.append(text)
+    monkeypatch.setattr(assistant, "from_settings", lambda s, http=None: Bot())
+    s, now = Settings(), datetime(2027, 1, 6, 15, 7, tzinfo=timezone.utc)
+
+    def alive(quotes=None, model=None):
+        with psycopg.connect(gold_db, autocommit=True) as conn:
+            if quotes:
+                conn.execute("insert into gold_quotes (t, bid, ask) values (%s, 1, 2)", (quotes,))
+            if model:
+                conn.execute("insert into gold_deep_log (t, model, price, p, book, net, net_daily, net_weekly, trust_book, trust_net, drift, up, doubt) values (%s, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0.5, 0)", (model,))
+    with psycopg.connect(gold_db, autocommit=True) as conn:
+        conn.execute("truncate gold_deep_log")
+        conn.execute("""insert into gold_bars_1m (symbol, source, t, bo, bh, bl, bc, ao, ah, al, ac) values ('XAUUSD', 'dukascopy', %s, 1, 1, 1, 1, 1, 1, 1, 1)""", (now - timedelta(days=1),))
+    cal.save(cal.fomc_events())
+    for k in (watch.STATE, "gold_muted", "paused"):
+        assistant.set_state(k, None)
+    alive(now - timedelta(minutes=1), now - timedelta(hours=1))
+    assert watch.run(s, now) == {"silent": [], "told": 0}
+    later = now + timedelta(hours=3)                                   # both stop
+    assert watch.run(s, later)["silent"] == ["model", "prices"] and sent == []          # maybe only a restart
+    assert watch.run(s, later)["told"] == 2 and "no money is at risk" in sent[0] and "gold-deep" in "".join(sent)
+    assert watch.run(s, later)["told"] == 0
+    alive(later, later)
+    assert watch.run(s, later)["told"] == 2 and all("back" in x for x in sent[2:]) and assistant.get_state(watch.STATE) is None
+    assert "skipped" in watch.run(s, datetime(2027, 1, 9, 12, tzinfo=timezone.utc))     # Saturday
+    end = datetime(2027, 11, 3, 15, tzinfo=timezone.utc)
+    alive(end, end)
+    assert watch.problems(end).keys() >= {"calendar"}
+
+
+def test_quiet_hours_do_not_count():
+    from datetime import datetime, timezone
+
+    from app.gold import watch
+    fri, sun = datetime(2027, 1, 8, 21, 0, tzinfo=timezone.utc), datetime(2027, 1, 10, 23, 30, tzinfo=timezone.utc)
+    assert watch.open_hours(fri, sun) == pytest.approx(1.5, abs=0.1)
