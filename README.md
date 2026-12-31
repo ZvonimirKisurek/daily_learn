@@ -21,7 +21,7 @@ sources.yaml ──► Celery beat (every 6h) ──► ingest_all
 ```
 supabase/migrations/   SQL migrations (Supabase CLI compatible; also auto-applied by docker-compose)
 backend/
-  sources/sources.yaml   source catalogue (132 entries, 6 categories)
+  sources/sources.yaml   source catalogue (134 entries, 6 categories)
   app/config.py db.py    settings, psycopg pool (pgvector registered, pooler-safe)
   app/ingestion/         http.py parsers.py fetchers/ embeddings.py repository.py pipeline.py
   app/celery_app.py tasks.py cli.py main.py
@@ -99,7 +99,7 @@ The site teaches two subjects side by side, each with its own path, skills (one 
 
 | Track | Path | Sources |
 |---|---|---|
-| `ai` AI & Machine Learning | 21 levels, "What is AI?" to Expert ([`levels.yaml`](backend/curriculum/levels.yaml)) | [`sources/sources.yaml`](backend/sources/sources.yaml) (132) |
+| `ai` AI & Machine Learning | 21 levels, "What is AI?" to Expert ([`levels.yaml`](backend/curriculum/levels.yaml)) | [`sources/sources.yaml`](backend/sources/sources.yaml) (134) |
 | `pm` Project Management | 23 levels, Project Coordinator to Program, Portfolio Manager and PMO Lead ([`pm_levels.yaml`](backend/curriculum/pm_levels.yaml)) | [`sources/pm_sources.yaml`](backend/sources/pm_sources.yaml) (44) |
 
 You choose which paths you take on `/paths` (table `learner_paths`, migration `20261215000030_learning_paths.sql`); a paused path keeps its progress, gets no new lessons and its review cards wait. Project Management lessons are written by a veteran PM/PgMP/PfMP prompt ([`prompts_pm.py`](backend/app/curriculum/prompts_pm.py)): every reading has a "Terms to know" section (WBS, CPM, EVM, CPI...), calculations are shown step by step, and the exercise is a short written decision or calculation on a concrete case. `/pm-drill` is the path's kata: five calculations a day (earned value, critical path, PERT, EMV, NPV, WSJF...) generated and graded by code ([`pmdrill.py`](backend/app/mastery/pmdrill.py)). CLI: `--track pm` on `ingest`, `generate-daily` and `regenerate-lessons`. The former `management` track (team lead to C-level) is retired: its rows stay in the database as history but are no longer shown, scheduled or reviewed.

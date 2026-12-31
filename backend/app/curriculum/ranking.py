@@ -41,11 +41,14 @@ def rank_articles(
     now: datetime | None = None,
     exclude_ids: set[str] | None = None,
     skill_boost: dict[str, float] | None = None,
+    reserve: dict[str, int] | None = None,
 ) -> list[RankedArticle]:
     """Return up to `top_n` articles, best first, labelled A1..An.
 
     skill_boost: multiply a skill's weight (e.g. {"rag": 1.25}) to bias retrieval toward today's focus.
     exclude_ids: article uuids that must not appear (e.g. already used as a reading).
+    reserve: {source slug: n} - that source's n best articles are always included (within top_n and max_per_source),
+        taking the place of the lowest-ranked others. The order stays by score.
     """
     now = now or datetime.now(timezone.utc)
     exclude_ids = exclude_ids or set()
@@ -77,14 +80,23 @@ def rank_articles(
                        + W_RECENCY * recency + W_ENGAGEMENT * engagement, i))
     scored.sort(reverse=True)
 
+    reserved: set[int] = set()
+    left = {slug: min(n, max_per_source) for slug, n in (reserve or {}).items()}
+    for _, i in scored:
+        if left.get(pool[i].source_slug, 0) > 0 and len(reserved) < top_n:
+            left[pool[i].source_slug] -= 1
+            reserved.add(i)
+
     out: list[RankedArticle] = []
     per_source: Counter[str] = Counter()
+    open_slots = top_n - len(reserved)
     for score, i in scored:
         c = pool[i]
-        if per_source[c.source_slug] >= max_per_source:
-            continue
+        if i not in reserved:
+            if open_slots <= 0 or per_source[c.source_slug] >= max_per_source:
+                continue
+            open_slots -= 1
         per_source[c.source_slug] += 1
-        out.append(RankedArticle(f"A{len(out) + 1}", c, round(score, 4), usable[int(best[i])].slug, float(sims[i, best[i]])))
-        if len(out) == top_n:
-            break
+        out.append(RankedArticle(f"A{len(out) + 1}", c, round(score, 4), usable[int(best[i])].slug, float(sims[i, best[i]]),
+                                 preferred=i in reserved))
     return out

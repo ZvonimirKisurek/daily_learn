@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 Category = Literal["research", "industry_news", "engineering_blog", "community", "newsletter", "researcher"]
-Kind = Literal["rss", "hackernews", "reddit", "github_trending", "hf_daily_papers"]
+Kind = Literal["rss", "hackernews", "reddit", "github_trending", "hf_daily_papers", "imap"]
 
 
 class SourceSpec(BaseModel):

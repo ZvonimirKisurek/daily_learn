@@ -205,6 +205,8 @@ the reading and the essay. Continue from <recent_work>: never repeat a lesson th
 - No quiz or 'Check Your Understanding' section: the quiz is separate (below).
 - The reading teaches the idea from scratch and stands alone. Use at most 1-3 supplied articles as real-world examples
   and list them in inspiration_article_ids.
+- Articles marked preferred="true" come from a source the learner chose to learn from. When one genuinely illustrates
+  today's topic, use it before the others (reading, exercise scenario or essay evidence); never force one that does not fit.
 
 # The quiz (`reading.quiz`)
 - 4-5 multiple-choice questions that check UNDERSTANDING of this reading (apply the idea to a new example, spot the
@@ -452,10 +454,11 @@ def render_articles(articles: list[RankedArticle], window_days: int, summary_cha
     blocks = []
     for a in articles:
         c = a.candidate
+        preferred = ' preferred="true"' if a.preferred else ""
         blocks.append(
             f'<article id="{a.short_id}" source="{_esc(c.source_name)}" category="{c.category}" '
             f'published="{c.published_at:%Y-%m-%d}" engagement="{c.engagement or 0}" '
-            f'related_skill="{a.nearest_skill}">\n<title>{_esc(c.title, 200)}</title>\n'
+            f'related_skill="{a.nearest_skill}"{preferred}>\n<title>{_esc(c.title, 200)}</title>\n'
             f"<summary>{_esc(c.summary, summary_chars)}</summary>\n</article>"
         )
     return f'<articles count="{len(articles)}" window="last {window_days} days">\n' + "\n".join(blocks) + "\n</articles>"
