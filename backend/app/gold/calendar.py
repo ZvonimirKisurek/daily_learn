@@ -30,8 +30,15 @@ FOMC_DAYS = (
     "2023-02-01 2023-03-22 2023-05-03 2023-06-14 2023-07-26 2023-09-20 2023-11-01 2023-12-13 "
     "2024-01-31 2024-03-20 2024-05-01 2024-06-12 2024-07-31 2024-09-18 2024-11-07 2024-12-18 "
     "2025-01-29 2025-03-19 2025-05-07 2025-06-18 2025-07-30 2025-09-17 2025-10-29 2025-12-10 "
-    "2026-01-28 2026-03-18 2026-04-29 2026-06-17 2026-07-29 2026-09-16 2026-10-28 2026-12-09"
+    "2026-01-28 2026-03-18 2026-04-29 2026-06-17 2026-07-29 2026-09-16 2026-10-28 2026-12-09 "
+    "2027-01-27 2027-03-17 2027-04-28 2027-06-09 2027-07-28 2027-09-15 2027-11-17"   # October 2027: strategy only, no decision
 ).split()
+# The published release days, 08:30 ET (bls.gov/schedule/news_release/empsit.htm and cpi.htm). Add each new year here and
+# above: app/gold/watch.py sends a Telegram message when the list runs out.
+BLS_DAYS = {
+    "nfp": "2027-01-08 2027-02-05 2027-03-05 2027-04-02 2027-05-07 2027-06-04 2027-07-02 2027-08-06 2027-09-03 2027-10-08 2027-11-05 2027-12-03".split(),
+    "cpi": "2027-01-13 2027-02-11 2027-03-10 2027-04-13 2027-05-12 2027-06-10 2027-07-14 2027-08-11 2027-09-14 2027-10-14 2027-11-10 2027-12-10".split(),
+}
 
 
 def at_et(d: date, hh: int, mm: int) -> datetime:
@@ -43,12 +50,21 @@ def fomc_events() -> list[dict]:
             for d in FOMC_DAYS]
 
 
+def bls_events() -> list[dict]:
+    return [{"at": at_et(date.fromisoformat(d), 8, 30), "kind": k, "title": {"nfp": "Employment Situation", "cpi": "Consumer Price Index"}[k], "source": "bls-calendar"}
+            for k, days in BLS_DAYS.items() for d in days]
+
+
 def first_fridays(start: date, end: date) -> list[dict]:
+    """The usual day of the jobs report, for the years without a published list. Never on New Year's Day."""
+    known = {d[:4] for d in BLS_DAYS["nfp"]}
     out = []
     d = date(start.year, start.month, 1)
     while d <= end:
         f = d + timedelta(days=(4 - d.weekday()) % 7)
-        if start <= f <= end:
+        if (f.month, f.day) == (1, 1):
+            f += timedelta(days=7)
+        if start <= f <= end and str(f.year) not in known:
             out.append({"at": at_et(f, 8, 30), "kind": "nfp", "title": "Nonfarm payrolls (first-Friday guess)", "source": "rule"})
         d = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
     return out
@@ -112,7 +128,10 @@ def save(events: list[dict]) -> int:
 def sync(http: httpx.Client, api_key: str = "", since: date | None = None, weekly: bool = True) -> dict:
     """Store every known release time. Returns counts and a warning when NFP/CPI history is guessed or missing."""
     since = since or date(2021, 1, 1)
-    out = {"fomc": save(fomc_events())}
+    bls = bls_events()
+    with get_pool().connection() as conn:      # guesses of earlier versions, where the real days are known now
+        conn.execute("delete from gold_events where kind = 'nfp' and source = 'rule' and extract(year from at) = any(%s)", (sorted({e["at"].year for e in bls}),))
+    out = {"fomc": save(fomc_events()), "bls": save(bls)}
     if api_key:
         for kind in FRED_RELEASES:
             try:

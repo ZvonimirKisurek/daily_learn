@@ -485,3 +485,21 @@ def test_deep_in_telegram(deep_db):
     assert "No decision yet" in assistant.handle(s, "/deep")
     assert assistant.handle(s, "/deep", chat="999") == "Only the owner can do that."
     assert "/deep" in assistant.help_text(s, guest=False) and "/deep" not in assistant.help_text(s, guest=True)
+
+
+def test_follow_through_after_a_release():
+    pytest.importorskip("torch")
+    from app.gold.deep import study
+    n, rng = 9000, np.random.default_rng(3)
+    base = hour_bars(np.full(n, 3000.0))
+    k = np.arange(900, n - 200, 100)
+    r = 0.0005 * rng.normal(size=n)
+    push = 0.004 * rng.choice([-1, 1], len(k))
+    for a, x in zip(k, push):
+        r[a + 1:a + 4] += x / 3                       # the first hours after the release ...
+        r[a + 5:a + 28] += 0.5 * x / 23               # ... and gold goes on that way
+    d = ft.build(ft.Raw(hour_bars(3000 * np.exp(np.cumsum(r)))))
+    ev = [{"kind": "nfp", "at": datetime.fromtimestamp(int(base.t[a + 1]) + 60, timezone.utc)} for a in k]
+    got = study.follow_through(d, ev)
+    assert [x["release"] for x in got] == ["nfp"] and got[0]["n"] > 60 and got[0]["next_day_t"] > 4
+    assert study.follow_through(d, []) == []

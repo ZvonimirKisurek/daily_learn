@@ -43,7 +43,12 @@ the inputs below: five small recurrent networks (GRU) that read the last five da
 trust. Trust is the part of its past forecasts that came true; a part that keeps failing falls to zero and stops trading.
 
 **Guards.** The daily lessons only trade while they forecast better than the weekend network. A network with broken or absurd
-answers is thrown away. Old prices mean no decision. Six lost stops in a month and it opens nothing until the next.
+answers is thrown away. Old prices mean no decision, and so do gold's holidays (New Year, Good Friday, Christmas). Six lost
+stops in a month and it opens nothing until the next. A trade is held for up to 30 days while the reason for it lasts.
+
+**Alarm.** The worker looks every 15 minutes (`app/gold/watch.py`). When the live prices stop for half an hour, the model's
+decisions for 3 trading hours or the price history for 3 trading days, you get one Telegram message with the command that shows
+why, and another when it is over. It cannot warn when the whole server, the database or the worker itself is down.
 
 ## What it reads
 
@@ -102,7 +107,14 @@ costs, every fill an hour late:
   the same after. That is why the live loop keeps a network without lessons next to it and drops the lessons when they do worse
   over 60 days.
 - About 8 designs were tried on 2022-2024. Larger networks learned the past (correlation 0.44) and not the future (0.02).
-- As trades: 47 on a low-cost broker, 53% won, +$23 per ounce on average, t 0.7: too few to judge.
+- As trades: 47 on a low-cost broker, 53% won, +$23 per ounce on average, t 0.7: too few to judge. These closed after 14 days
+  at the latest. Holding up to 30 days pays the costs less often: the total per ounce went from +$59 to +$247 in 2022-2024 and
+  from +$1,066 to +$1,124 in 2025-2026, with about half the trades. Small, and not proven either; chosen because it is cheaper.
+- **Other markets do not help.** The same trend rule on oil, gas, seven currencies, Nasdaq and Nikkei (daily, FRED) earned 0.69
+  in 2000-2010 but -0.23 in 2010-2020, before financing. So the model stays with gold.
+- **After the US jobs report** gold tended to go on in the direction of its first three hours the next day (72 reports since 2020,
+  correlation 0.30, t 2.5). About what luck gives for this many tries, so it is not traded.
+  `gold-deep releases` checks it in a minute on your longer history.
 - News: over 1,640 days, none of 38 topics told gold's direction on the same or the next day beyond luck (best t 2.6, the bar
   for 38 tries is 3.2). How much the press writes about a war does not say which way gold goes.
 - Not tested here: gold before 2020, and two live readers whose servers did not answer the test machine (Dukascopy, which your

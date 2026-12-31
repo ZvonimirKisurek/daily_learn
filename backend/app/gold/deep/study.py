@@ -36,7 +36,7 @@ from app.gold.deep import sources as sc
 # how a position becomes a trade: the same numbers in the study and in the live loop (brain.py)
 ENTER, EXIT = 0.25, 0.05    # open when the position is at least this strong, close when it is weaker than that (or turns)
 STOP_DAYS = 3.0             # the emergency stop, in days of normal movement
-MAX_DAYS = 14               # calendar days; then it closes, and opens again if it still wants the position
+MAX_DAYS = 30               # calendar days; then it closes, and opens again if it still wants the position (14 paid the costs too often)
 RISK_YEAR = 0.10            # all positions are scaled to this much movement a year
 BAND = 0.15                 # a held position is only changed when the wanted one is this far away
 COST = 1.5e-4               # half the spread plus slippage, on every change of the position
@@ -210,6 +210,27 @@ def effects(data: ft.Data, lo: int = 0, hi: int | None = None) -> list[dict]:
     return sorted(out, key=lambda r: -abs(r["same_day_t"]))
 
 
+def follow_through(data: ft.Data, events: list[dict], first: int = 3) -> list[dict]:
+    """After a big US number: does gold go on in the direction of its first hours? One reading per release: the move of
+    the first `first` hours (in normal moves) against the next day's and the next week's."""
+    c, out = np.log(data.bars.mid), []
+    for kind in ("nfp", "cpi", "fomc"):
+        rows = []
+        for e in events:
+            ts = e["at"].timestamp()
+            i = int(np.searchsorted(data.t, ts, "right")) - 1      # the last hour closed before the release
+            j = i + 1 + first
+            if e["kind"] != kind or i < 30 * ft.DAY or j >= len(c) or data.t[j] - ts > (first + 3) * ft.HOUR or not np.isfinite(data.out[j]).all():
+                continue
+            rows.append((np.clip((c[j] - c[i]) / (data.vol[i] * np.sqrt(j - i)), -6, 6), *data.out[j]))
+        if len(rows) > 20:
+            x = np.array(rows)
+            r = [float(np.corrcoef(x[:, 0], x[:, k])[0, 1]) for k in (1, 2)]
+            out.append({"release": kind, "n": len(x), "next_day": round(r[0], 2), "next_day_t": round(r[0] * np.sqrt(len(x)), 1),
+                        "next_week": round(r[1], 2), "next_week_t": round(r[1] * np.sqrt(len(x)), 1)})
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ data without a database
 ARCHIVE = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision/data/spot"   # Binance's public archive
 
@@ -239,7 +260,7 @@ def token_hours(http: httpx.Client, symbol: str, first: date, last: date) -> np.
 
 def archive_raw(gold: np.ndarray, eur: np.ndarray, world: tuple[np.ndarray, np.ndarray] | None, slow: dict | None = None) -> ft.Raw:
     """Gold candles with a broker's usual spread (about $0.50 at $3,700)."""
-    ev = [e["at"].timestamp() for e in cal.fomc_events() + cal.first_fridays(date(2020, 1, 1), date.today() + timedelta(days=60))]
+    ev = [e["at"].timestamp() for e in cal.fomc_events() + cal.bls_events() + cal.first_fridays(date(2020, 1, 1), date.today() + timedelta(days=60))]
     return ft.Raw(sc.candle_bars(gold, 1.4e-4), eur=(eur[:, 0].astype(np.int64) + ft.HOUR, eur[:, 4]), events=np.array(ev, np.int64), world=world, **sc.slow_inputs(slow or {}))
 
 

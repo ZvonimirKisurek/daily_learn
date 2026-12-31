@@ -189,6 +189,16 @@ def _gold_deep(args) -> int:
     elif args.what == "backfill":
         from app.gold.deep import sources, world
         print("days of world news stored:", sources.backfill_world(day(args.start).date() if args.start else world.FIRST_DAY, date.today(), procs=args.procs or 2) // 24)
+    elif args.what == "releases":
+        from app.gold import calendar as cal
+        from app.gold.deep import features, sources, study
+        a, b = datetime(2004, 1, 1, tzinfo=timezone.utc), datetime.now(timezone.utc)
+        data = features.build(sources.load_raw(a, b))
+        ev = cal.load(a, b)
+        have = min((e["at"].date() for e in ev if e["kind"] == "nfp"), default=b.date())
+        for r in study.follow_through(data, ev + cal.first_fridays(a.date(), have)):
+            print(f"{r['release']}: {r['n']} releases, first 3 hours against the next day {r['next_day']:+.2f} (t {r['next_day_t']}), next week {r['next_week']:+.2f} (t {r['next_week_t']})")
+        print("t 2.6 or more, up or down, would be more than luck for these six tries.")
     elif args.what == "study":
         from app.gold.deep import study
         r = study.run(args.source, day(args.start), day(args.end), args.months, args.save, not args.no_lessons, procs=args.procs)
@@ -314,8 +324,9 @@ def main() -> int:
     gl = sub.add_parser("gold-live", help="gold: the shadow book on Gate XAU_USDT quotes (PAPER ONLY; its own container)")
     gl.add_argument("--once", action="store_true", help="one tick, printed, then exit")
     gd_ = sub.add_parser("gold-deep", help="gold: the deep learning model (PAPER ONLY; its own container, see docs/GOLD_DEEP.md)")
-    gd_.add_argument("what", choices=["live", "study", "status", "backfill"],
-                     help="live: decide and learn for ever; study: test on unseen history; status: what it wants and why; backfill: the world news since 2015")
+    gd_.add_argument("what", choices=["live", "study", "status", "backfill", "releases"],
+                     help="live: decide and learn for ever; study: test on unseen history; status: what it wants and why; backfill: the world news since 2015; "
+                          "releases: does gold go on in the direction of its first hours after a big US number? (a minute)")
     gd_.add_argument("--source", choices=["db", "binance"], default="db", help="study: the stored history, or a public archive (no backfill needed)")
     gd_.add_argument("--from", dest="start", default=None, help="study: first unseen day (default two years into the history); backfill: first day")
     gd_.add_argument("--to", dest="end", default=None, help="study: stop before this day")

@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -109,13 +109,28 @@ def ranges(b: Bars, n: int = 60) -> np.ndarray:
     return (cd[i + 1] - cd[lo]) / np.maximum(1.0, co[i + 1] - co[lo])
 
 
+def closed_days(year: int) -> set[int]:
+    """The days (since 1970) on which gold does not trade at all: New Year, Good Friday, Christmas."""
+    a, b, c = year % 19, year // 100, year % 100          # Easter Sunday, the anonymous Gregorian algorithm
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    k = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * k) // 451
+    easter = date(year, (h + k - 7 * m + 114) // 31, (h + k - 7 * m + 114) % 31 + 1)
+    return {(d - date(1970, 1, 1)).days for d in (date(year, 1, 1), easter - timedelta(days=2), date(year, 12, 25))}
+
+
 def spot_open(t: np.ndarray) -> np.ndarray:
-    """True where spot gold trades: Sunday 18:00 ET to Friday 17:00 ET, with a daily break 17:00-18:00 ET. Gate's
-    perpetual trades 24/7, but its weekend price has no real market behind it, and the history has no such minutes."""
+    """True where spot gold trades: Sunday 18:00 ET to Friday 17:00 ET, with a daily break 17:00-18:00 ET, and not on
+    New Year's Day, Good Friday and Christmas (from 18:00 ET the evening before to 18:00 ET). Gate's perpetual trades
+    24/7, but its price then has no real market behind it, and the history has no such minutes."""
     minute, day = local_clock(np.asarray(t, dtype=np.int64), NY)
     wd = (day + 3) % 7  # 1970-01-01 was a Thursday; 0 = Monday
     brk = (minute >= 17 * 60) & (minute < 18 * 60)
     closed = brk | (wd == 5) | ((wd == 4) & (minute >= 17 * 60)) | ((wd == 6) & (minute < 18 * 60))
+    trade_day = day + (minute >= 18 * 60)
+    if len(day):
+        first, last = (int(np.datetime64(int(d), "D").astype("datetime64[Y]").astype(int)) + 1970 for d in (trade_day.min(), trade_day.max()))
+        closed |= np.isin(trade_day, sorted(set().union(*(closed_days(y) for y in range(first, last + 1)))))
     return ~closed
 
 
