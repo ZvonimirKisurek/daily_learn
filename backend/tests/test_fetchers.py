@@ -1,7 +1,7 @@
 import httpx
 
 from app.config import Settings
-from app.ingestion.fetchers import hackernews, hf_papers, reddit, rss
+from app.ingestion.fetchers import hackernews, hf_papers, imap, reddit, rss
 from app.ingestion.http import PoliteClient
 from app.ingestion.models import SourceSkipped, SourceSpec, SourceState
 import pytest
@@ -63,3 +63,27 @@ def test_reddit_listing_filters_stickies_and_low_score():
 async def test_reddit_skipped_without_credentials():
     with pytest.raises(SourceSkipped):
         await reddit.fetch(spec("reddit", subreddit="x"), SourceState(), client_for(lambda r: httpx.Response(200)), SETTINGS)
+
+
+async def test_imap_skipped_without_credentials():
+    with pytest.raises(SourceSkipped):
+        await imap.fetch(spec("imap", **{"from": ["news"]}), SourceState(), None, Settings(newsletter_imap_user="", newsletter_imap_password=""))
+
+
+async def test_imap_reads_only_matching_senders_and_never_changes_the_mailbox(monkeypatch):
+    calls = []
+
+    class Box:
+        def __init__(self, host, timeout): calls.append(("open", host))
+        def login(self, user, password): calls.append(("login", user, password))
+        def select(self, box, readonly=False): calls.append(("select", readonly)); return "OK", [b"3"]
+        def search(self, _, *criteria): calls.append(("search", criteria[-1])); return "OK", [b"2 10" if "a" in criteria[-1] else b"10"]
+        def fetch(self, num, what): calls.append(("fetch", num, what)); return "OK", [(b"h", b"Subject: Issue\r\nContent-Type: text/html\r\n\r\n<p>x</p>"), b")"]
+        def logout(self): calls.append(("logout",))
+
+    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", Box)
+    s = Settings(newsletter_imap_user="me@x.test", newsletter_imap_password="ab cd")
+    res = await imap.fetch(spec("imap", **{"from": ["a", "b"]}), SourceState(), None, s)
+    assert [i.title for i in res.items] == ["Issue", "Issue"]
+    assert ("login", "me@x.test", "abcd") in calls and ("select", True) in calls and calls[-1] == ("logout",)
+    assert [c[1:] for c in calls if c[0] == "fetch"] == [("2", "(BODY.PEEK[])"), ("10", "(BODY.PEEK[])")]

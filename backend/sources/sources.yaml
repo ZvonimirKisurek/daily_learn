@@ -117,6 +117,9 @@ sources:
   # excerpt + a link to the issue. Do not scrape therundown.ai: its terms forbid automated extraction from the site.
   # PRIORITY_SOURCES (config.py) keeps its best stories in front of the lesson writer.
   - {slug: the-rundown-ai, name: "The Rundown AI", category: newsletter, url: "https://rss.beehiiv.com/feeds/2R3C6Bt5wj.xml", weight: 1.3, config: {split_stories: true, max_items: 10}}
+  # There's An AI For That has no feed and its terms forbid scraping the site, so its issues are read from the mailbox you
+  # subscribed (NEWSLETTER_IMAP_* in .env; skipped until they are set). Lists of tools and its link-only prompt are left out.
+  - {slug: taaft, name: "There's An AI For That", category: newsletter, kind: imap, url: "https://newsletter.theresanaiforthat.com", weight: 1.1, config: {from: ["theresanaiforthat", "An AI For That"], max_items: 10, skip_labels: ["coming in hot", "notable ais", "free tool", "open source finds", "prompt of the day", "taaft"]}}
   - {slug: bens-bites, name: "Ben's Bites", category: newsletter, url: "https://www.bensbites.com/feed", weight: 1.0}
   - {slug: the-batch, name: "The Batch (deeplearning.ai)", category: newsletter, url: "https://www.deeplearning.ai/the-batch/feed/", weight: 1.3}
   - {slug: import-ai, name: "Import AI", category: newsletter, url: "https://importai.substack.com/feed", weight: 1.3}

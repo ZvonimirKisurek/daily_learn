@@ -5,6 +5,8 @@ import hashlib
 import logging
 import re
 from datetime import datetime, timezone
+from email import message_from_bytes, policy
+from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
@@ -109,7 +111,7 @@ def parse_newsletter_stories(parsed, max_issues: int) -> list[RawItem]:
             tag = section.find("h6")
             label = clean_text(str(tag), 80) if tag else ""
             title = re.sub(r"^[^\w\"'“‘$#(]+", "", clean_text(str(headline), 300))  # headlines start with an emoji
-            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80]
+            slug = _slug(title)[:80]
             if not slug or slug in seen or _SPONSOR.match(label):
                 continue
             summary = _story_text(section)
@@ -124,6 +126,57 @@ def parse_newsletter_stories(parsed, max_issues: int) -> list[RawItem]:
             log.warning("no stories found in newsletter issue %s; keeping it as one item", link)
             stories = [RawItem(title=issue, url=link, summary=clean_text(entry.get("summary") or body), published_at=published)]
         items.extend(stories)
+    return items
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def parse_newsletter_email(raw: bytes, web_base: str, skip_labels: list[str]) -> list[RawItem]:
+    """One RawItem per story of a newsletter issue received by email: a short label ("Security"), an h2 headline, text.
+
+    Links inside the email are personal tracking links, so none is stored: the story links to the issue's public page,
+    whose address beehiiv builds from the title. As with feeds, unknown markup falls back to one item per issue."""
+    msg = message_from_bytes(raw, policy=policy.default)
+    issue = clean_text(str(msg["subject"] or ""), 300)
+    part = msg.get_body(preferencelist=("html",))
+    if not issue or part is None:
+        return []
+    try:
+        published = parsedate_to_datetime(str(msg["date"])).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        published = None
+    link = f"{web_base.rstrip('/')}/p/{_slug(issue)}"
+
+    sections: list[tuple[str, str, list[str]]] = []  # (label, headline, paragraphs)
+    before: list[str] = []  # the blocks since the last headline; the last short one is the next headline's label
+    for el in BeautifulSoup(part.get_content(), "html.parser").find_all(["h2", "h3", "h4", "h5", "h6", "p", "li"]):
+        if el.name == "p" and el.find_parent("li"):
+            continue
+        text = clean_text(str(el))
+        if not text or text.lower().startswith("image source"):
+            continue
+        if el.name == "h2":
+            label = before.pop() if before and len(before[-1]) <= 40 else ""
+            before = []
+            sections.append((label, text, before))
+        else:
+            before.append(text)
+
+    items, seen = [], set()
+    for label, headline, paragraphs in sections:
+        slug, summary = _slug(headline)[:80], clean_text(" ".join(paragraphs), 700)
+        if (not slug or slug in seen or len(summary) < 150 or _SPONSOR.match(label)
+                or label.lower().startswith(tuple(skip_labels))):
+            continue
+        seen.add(slug)
+        items.append(RawItem(title=headline, url=f"{link}?story={slug}", summary=summary, published_at=published,
+                             metadata={"issue": issue, "label": label}))
+    if not items:
+        log.warning("no stories found in newsletter email %r; keeping it as one item", issue)
+        text = clean_text(" ".join(before), 700) if not sections else ""
+        items = [RawItem(title=issue, url=link, summary=text, published_at=published)]
     return items
 
 

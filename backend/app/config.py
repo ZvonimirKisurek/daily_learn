@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     reddit_client_id: str = ""
     reddit_client_secret: str = ""
 
+    # Mailbox that receives newsletters without a feed (sources of kind `imap`). Empty = those sources are skipped.
+    newsletter_imap_host: str = "imap.gmail.com"
+    newsletter_imap_user: str = ""
+    newsletter_imap_password: str = ""  # an app password, never the account's own password
+
     dedup_threshold: float = 0.92  # cosine similarity => "same story"
     dedup_window_days: int = 14  # only treat as duplicate if the canonical article is this recent
     max_item_age_days: int = 30
@@ -101,7 +106,7 @@ class Settings(BaseSettings):
     max_per_source: int = 6  # diversity cap so one firehose (arXiv) can't fill the prompt
     # Sources the learner asked to learn from: this many of each one's best stories always reach the lesson writer (which
     # still decides whether one fits the day's topic). JSON in the environment, e.g. {"the-rundown-ai": 4}; {} = off.
-    priority_sources: dict[str, int] = {"the-rundown-ai": 4}
+    priority_sources: dict[str, int] = {"the-rundown-ai": 4, "taaft": 3}
     min_candidates: int = 10
     weekend_lessons: bool = False  # Saturday and Sunday are rest days: no daily lesson is generated, and they never break a streak
     # --- AI summaries (cheap, high-volume => small model) ---

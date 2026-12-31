@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import feedparser
 
-from app.ingestion.parsers import canonicalize_url, clean_text, parse_feed_entries, parse_github_trending, parse_newsletter_stories, url_hash
+from app.ingestion.parsers import canonicalize_url, clean_text, parse_feed_entries, parse_github_trending, parse_newsletter_email, parse_newsletter_stories, url_hash
 
 RSS = """<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 <item><title>Paper A</title><link>https://arxiv.org/abs/2501.00001</link>
@@ -91,3 +91,31 @@ def test_newsletter_is_split_into_stories_without_sponsors_or_link_lists():
 def test_newsletter_with_unknown_markup_falls_back_to_one_item_per_issue():
     items = parse_newsletter_stories(feedparser.parse(_issue("<p>redesigned</p>")), max_issues=5)
     assert [(i.title, i.url, i.summary) for i in items] == [("Issue 1", "https://n.test/p/issue-1", "PLUS: more")]
+
+
+def newsletter_email(html: str, subject="Google's AI TV, Starring You") -> bytes:
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["Subject"], m["From"], m["Date"] = subject, "There's An AI For That <x@mail.test>", "Tue, 29 Dec 2026 10:00:00 +0100"
+    m.set_content("plain")
+    m.add_alternative(html, subtype="html")
+    return m.as_bytes()
+
+
+def test_newsletter_email_is_split_without_sponsors_lists_or_tracking_links():
+    body = "<p>" + "Clicking every traffic light is how a site checks you. " * 4 + "</p>"
+    html = "<table><tr><td><p>Read online</p>" + "".join(
+        f'<p>{label}</p><h2><a href="https://link.test/c/PERSONAL-TOKEN">{title}</a></h2><p>Image Source: X</p>{body}'
+        for label, title in [("Agents", "One Checkbox Stops AI Agents"), ("Together with Attio", "Buy this"),
+                             ("Coming in Hot", "AI Tools of the Day"), ("Privacy", "A Secret Test")]) + "</td></tr></table>"
+    items = parse_newsletter_email(newsletter_email(html), "https://n.test", ["coming in hot"])
+    assert [(i.title, i.metadata["label"]) for i in items] == [("One Checkbox Stops AI Agents", "Agents"), ("A Secret Test", "Privacy")]
+    assert items[0].url == "https://n.test/p/google-s-ai-tv-starring-you?story=one-checkbox-stops-ai-agents"
+    assert items[0].summary.startswith("Clicking every") and items[0].summary.endswith("checks you.")  # not the next label
+    assert items[0].published_at == datetime(2026, 12, 29, 9, tzinfo=timezone.utc)
+    assert "PERSONAL-TOKEN" not in repr(items)
+
+
+def test_newsletter_email_with_unknown_markup_falls_back_to_one_item():
+    items = parse_newsletter_email(newsletter_email("<p>All new design</p>", "Hello"), "https://n.test", [])
+    assert [(i.title, i.url, i.summary) for i in items] == [("Hello", "https://n.test/p/hello", "All new design")]
