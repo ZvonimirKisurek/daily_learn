@@ -35,7 +35,7 @@ const MIN_CHARS = 3; // the backend's floor for an answer (anything above "again
  * proposes the grade (lower it, or raise it one step at most); "I don't know" shows the answer and grades "again".
  * That typed flow is also the fallback when the quiz cannot be written (AI budget, migration 27 not applied).
  */
-export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
+export function ReviewSession({ initial, waiting }: { initial: ReviewCard[]; /** due cards, also those past today's limit */ waiting: number }) {
   const [queue, setQueue] = useState(initial);
   const [answer, setAnswer] = useState("");
   const [check, setCheck] = useState<RecallCheck | null>(null);
@@ -144,7 +144,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
     return (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-3xl p-8 text-center">
         <Mascot mood={done ? "cheer" : "sleepy"} size={110} className="mx-auto mb-3" />
-        <p className="font-[family-name:var(--font-display)] text-2xl font-extrabold">{done ? `Done: ${right} of ${done} right.` : "Nothing more is due today."}</p>
+        <p className="font-[family-name:var(--font-display)] text-2xl font-extrabold">{done ? `Done: ${right} of ${done} right.` : waiting > 0 ? "Today's reviews are done." : "Nothing more is due today."}</p>
         {right > 0 && (
           <div className="mx-auto mt-4 max-w-md text-left">
             {/* the reward moment: the flame lights up */}
@@ -158,6 +158,7 @@ export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
             </ul>
           </div>
         )}
+        {!done && waiting > 0 && <p className="mt-4 text-sm text-muted-foreground">{waiting} more {waiting === 1 ? "card waits" : "cards wait"} for the coming days.</p>}
         <p className="mt-4 text-sm text-muted-foreground">Cards come back just before you would forget them. New ones arrive with every chapter.</p>
         {remaining > 0 && <Button className="mt-5" onClick={() => { setDone(0); setRight(0); setWins([]); router.refresh(); }}>Another short round ({remaining} still due) <ArrowRight /></Button>}
         <Link href="/" className="mt-5 block text-sm text-primary underline-offset-4 hover:underline">Back to today&apos;s mission</Link>

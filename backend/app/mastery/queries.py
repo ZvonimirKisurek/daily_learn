@@ -79,7 +79,7 @@ async def gate_reasons(conn: AsyncConnection, cfg: Settings, today: date, task_d
     """Why new work is locked right now (empty list = unlocked).
 
     * review gate: cards due BEFORE today are a backlog. A small backlog is fine (only REVIEW_DAILY_LIMIT cards are served a
-      day); new work locks only once it grows past REVIEW_BACKLOG_LIMIT.
+      day); new work locks only once it grows past REVIEW_BACKLOG_LIMIT, and then due_cards serves past the daily limit.
     * retro gate: the week before the task's week had briefings but no submitted retrospective.
     Reviews, the retrospective and the math drill are never gated: they are how you unlock."""
     reasons = []
@@ -108,11 +108,22 @@ async def quota_left(conn: AsyncConnection, today: date, daily_limit: int) -> in
     return None if daily_limit <= 0 else max(0, daily_limit - await reviewed_today(conn, today))
 
 
-async def due_cards(conn: AsyncConnection, today: date, limit: int, daily_limit: int = 0, track: str | None = None) -> list[dict]:
+async def over_backlog(conn: AsyncConnection, today: date, cfg: Settings) -> int:
+    """How many overdue cards must still be answered before the review gate opens (0 = it is open, or switched off)."""
+    return max(0, await overdue_count(conn, today) - cfg.review_backlog_limit) if cfg.review_gate else 0
+
+
+async def due_cards(conn: AsyncConnection, today: date, limit: int, cfg: Settings, track: str | None = None) -> list[dict]:
     """Due cards, capped by what is left of today's quota (REVIEW_DAILY_LIMIT). Without `track` the paths take turns
-    (oldest card of each path, then the next oldest of each...), so one path's backlog never crowds out the other."""
-    left = await quota_left(conn, today, daily_limit)
+    (oldest card of each path, then the next oldest of each...), so one path's backlog never crowds out the other.
+
+    While the review gate is locked the quota gives way: overdue cards keep coming until the gate opens. Otherwise the
+    gate would ask for reviews that this function refuses to serve."""
+    left, last_due = await quota_left(conn, today, cfg.review_daily_limit), today
     if left is not None:
+        over = await over_backlog(conn, today, cfg)
+        if over > left:
+            left, last_due = over, today - timedelta(days=1)  # only overdue cards open the gate
         limit = min(limit, left)
     if limit <= 0:
         return []
@@ -120,9 +131,9 @@ async def due_cards(conn: AsyncConnection, today: date, limit: int, daily_limit:
         f"""select {CARD_COLS}, track from (
               select c.*, s.track, row_number() over (partition by s.track order by c.due_on, c.created_at) as turn
               from review_cards c join skills s on s.slug = c.skill_slug
-              where not c.suspended and c.due_on <= %(t)s and c.{ACTIVE_CARD} and (%(track)s::text is null or s.track = %(track)s)) q
+              where not c.suspended and c.due_on <= %(last)s and c.{ACTIVE_CARD} and (%(track)s::text is null or s.track = %(track)s)) q
             order by turn, due_on, created_at limit %(n)s""",
-        {"t": today, "track": track, "n": limit})).fetchall()
+        {"last": last_due, "track": track, "n": limit})).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -132,7 +143,7 @@ async def card(conn: AsyncConnection, card_id: UUID, *, with_context: bool = Fal
 
 
 async def grade_card(conn: AsyncConnection, card_id: UUID, grade: int, answer: str, feedback: dict | None, today: date,
-                     daily_limit: int = 0) -> dict | None:
+                     cfg: Settings) -> dict | None:
     row = await card(conn, card_id, lock=True)
     if row is None:
         return None
@@ -144,9 +155,9 @@ async def grade_card(conn: AsyncConnection, card_id: UUID, grade: int, answer: s
                        (card_id, grade, answer, Jsonb(feedback) if feedback else None, state.interval_days))
     remaining = (await (await conn.execute(
         f"select count(*) as n from review_cards where not suspended and due_on <= %s and {ACTIVE_CARD}", (today,))).fetchone())["n"]
-    left = await quota_left(conn, today, daily_limit)
+    left = await quota_left(conn, today, cfg.review_daily_limit)
     if left is not None:
-        remaining = min(remaining, left)  # what can still be served today, not the whole backlog
+        remaining = min(remaining, max(left, await over_backlog(conn, today, cfg)))  # what can still be served today, not the whole backlog
     return {"card": dict(await card(conn, card_id)), "next_due": due, "remaining_due": remaining}
 
 
