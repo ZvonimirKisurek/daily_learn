@@ -54,6 +54,24 @@ async def test_five_cards_a_day_and_the_gate_waits_for_a_backlog_over_50(capped,
     assert r.status_code == 423
 
 
+async def test_a_locked_gate_serves_overdue_cards_past_the_daily_five_until_it_opens(capped, client, db):
+    seed_articles()
+    generate_today()
+    _sql(db, "update review_cards set due_on = %s", TODAY + timedelta(days=30))
+    _cards(db, 62, TODAY - timedelta(days=2))
+    _cards(db, 3, TODAY, "today")  # due today, so answering them would not open the gate
+    remaining = []
+    while cards := (await client.get("/api/reviews?limit=5")).json():
+        for c in cards:
+            out = (await client.post(f"/api/reviews/{c['id']}/grade", json={"grade": 1 if len(remaining) % 2 else 3, "answer": "my answer"})).json()
+            remaining.append(out["remaining_due"])
+        assert len(remaining) <= 62
+    assert remaining == list(range(11, -1, -1))  # 62 overdue -> 50, right or wrong answers alike
+    status = (await client.get("/api/mastery")).json()
+    assert status["reviews"]["overdue"] == 50 and not status["gate"]["locked"]
+    assert (await client.post(f"/api/tasks/{task_ids(db)['reading']}/complete")).status_code == 200
+
+
 def test_the_reset_clears_the_backlog_five_a_day_without_deleting_anything(db):
     _cards(db, 12, TODAY - timedelta(days=2))
     _sql(db, "update review_cards set suspended = true where dedupe_key = 'cap-a12'")
