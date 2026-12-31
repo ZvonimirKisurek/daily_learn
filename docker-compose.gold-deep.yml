@@ -4,7 +4,9 @@
 services:
   gold-deep:
     build: {context: ./backend, dockerfile: Dockerfile.deep}
-    env_file: .env
-    restart: unless-stopped
+    # Database address, network and .env exactly as the worker has them, also where the server's own copy sets them.
+    extends: {file: docker-compose.prod.yml, service: worker}
+    command: python -m app.cli gold-deep live
+    volumes: !reset []
     cpus: 2         # it trains for a minute or two a week; the rest of the server keeps running meanwhile
     mem_limit: 3g
