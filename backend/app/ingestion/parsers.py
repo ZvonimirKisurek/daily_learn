@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -9,6 +10,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from bs4 import BeautifulSoup
 
 from app.ingestion.models import RawItem
+
+log = logging.getLogger(__name__)
 
 _TRACKING_PARAMS = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref", "ref_src", "igshid", "cmpid", "source"}
 _ARXIV_PREFIX = re.compile(r"^arXiv:\S+\s+Announce Type:\s*\S+\s+Abstract:\s*", re.I)
@@ -65,6 +68,62 @@ def parse_feed_entries(parsed, max_items: int) -> list[RawItem]:
             author=entry.get("author"),
             published_at=_entry_datetime(entry),
         ))
+    return items
+
+
+_SPONSOR = re.compile(r"^\s*(together with|presented by|sponsored|in partnership with|a message from)\b", re.I)
+
+
+def _story_text(section) -> str:
+    """A story's own short summary: its opening paragraph plus its "Why it matters" note. Details stay on the
+    publisher's page (we link to it). A how-to or list section has no such note, so its steps are appended instead."""
+    paras = [clean_text(str(p)) for p in section.find_all("p") 
+             if not p.find_parent("li") and not p.find_parent("div", class_="image")]  # image credits
+    paras = [p for p in paras if p]
+    lead = re.sub(r"^The Rundown:\s*", "", paras[0]) if paras else ""
+    why = next((p for p in paras[1:] if p.lower().startswith("why it matters")), "")
+    if not why:
+        why = " ".join(clean_text(str(li)) for li in section.find_all("li"))
+    return clean_text(f"{lead} {why}", 700)
+
+
+def parse_newsletter_stories(parsed, max_issues: int) -> list[RawItem]:
+    """One RawItem per STORY of a digest newsletter (config `split_stories: true`), instead of one per issue.
+
+    An issue covers 4-5 unrelated stories, so one embedding for the whole issue is close to no skill at all and the
+    lessons would never pick it. Layout (beehiiv): each story is a div.section with a label (h6) and a headline (h4).
+    Sponsored sections, link lists (no h4) and near-empty columns are dropped. The story link is the issue URL plus ?story=, which
+    keeps it unique after canonicalisation (fragments are stripped). An issue whose markup we don't recognise falls
+    back to a single item, so a redesign degrades the source instead of silencing it."""
+    items: list[RawItem] = []
+    for entry in parsed.entries[:max_issues]:
+        issue, link = clean_text(entry.get("title"), 300), entry.get("link")
+        if not issue or not link:
+            continue
+        body = (entry.get("content") or [{}])[0].get("value") or ""
+        published, stories, seen = _entry_datetime(entry), [], set()
+        for section in BeautifulSoup(body, "html.parser").select("div.section"):
+            headline = section.find("h4")
+            if headline is None or headline.find_parent("div", class_="section") is not section:  # link list / wrapper
+                continue
+            tag = section.find("h6")
+            label = clean_text(str(tag), 80) if tag else ""
+            title = re.sub(r"^[^\w\"'“‘$#(]+", "", clean_text(str(headline), 300))  # headlines start with an emoji
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80]
+            if not slug or slug in seen or _SPONSOR.match(label):
+                continue
+            summary = _story_text(section)
+            if len(summary) < 150:  # a standing column with a boilerplate intro ("Each week, ..."): nothing to learn from
+                continue
+            seen.add(slug)
+            stories.append(RawItem(
+                title=title, url=f"{link}{'&' if '?' in link else '?'}story={slug}", summary=summary,
+                published_at=published, metadata={"issue": issue, "label": label},
+            ))
+        if not stories:
+            log.warning("no stories found in newsletter issue %s; keeping it as one item", link)
+            stories = [RawItem(title=issue, url=link, summary=clean_text(entry.get("summary") or body), published_at=published)]
+        items.extend(stories)
     return items
 
 

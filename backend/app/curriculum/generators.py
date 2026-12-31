@@ -74,7 +74,7 @@ def _select(skills, settings, repo, *, exclude=None, boost=None, track: str = "a
     if len(cands) < settings.min_candidates:
         raise NotEnoughData(f"only {len(cands)} recent {track} articles; run ingestion first (need {settings.min_candidates})")
     return rank_articles(cands, skills, top_n=settings.prompt_article_count, max_per_source=settings.max_per_source,
-                         exclude_ids=exclude, skill_boost=boost)
+                         exclude_ids=exclude, skill_boost=boost, reserve=settings.priority_sources)
 
 
 def _grounding(articles: list[RankedArticle], skills: list[Skill]) -> GroundingContext:

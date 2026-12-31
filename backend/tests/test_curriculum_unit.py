@@ -129,6 +129,20 @@ def test_ranking_excludes_and_handles_empty():
     assert rank_articles(cands, make_skills(rng, n_embedded=False), top_n=5, max_per_source=2) == []
 
 
+def test_reserved_source_always_gets_its_best_articles_in():
+    skills = make_skills(rng)
+    strong = [make_candidate(i, rng, source=f"s{i}", emb=skills[1].embedding + 0.01 * unit_vec(rng)) for i in range(10)]
+    weak = [make_candidate(100 + i, rng, source="news", emb=-skills[1].embedding + 0.01 * i * skills[0].embedding) for i in range(5)]
+    plain = rank_articles(strong + weak, skills, top_n=5, max_per_source=3)
+    assert all(a.candidate.source_slug != "news" for a in plain) and not any(a.preferred for a in plain)
+    out = rank_articles(strong + weak, skills, top_n=5, max_per_source=3, reserve={"news": 2, "absent": 4})
+    assert [a.short_id for a in out] == ["A1", "A2", "A3", "A4", "A5"] and out[0].candidate.source_slug != "news"
+    assert sum(a.candidate.source_slug == "news" for a in out) == 2 == sum(a.preferred for a in out)
+    assert [a.score for a in out] == sorted((a.score for a in out), reverse=True)
+    capped = rank_articles(strong + weak, skills, top_n=5, max_per_source=1, reserve={"news": 4})
+    assert sum(a.candidate.source_slug == "news" for a in capped) == 1  # the diversity cap still holds
+
+
 def test_skill_boost_shifts_ranking():
     skills = make_skills(rng)
     a = make_candidate(1, rng, source="a", emb=skills[0].embedding)  # pytorch-ish

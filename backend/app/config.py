@@ -99,6 +99,9 @@ class Settings(BaseSettings):
     prompt_article_count: int = 50  # articles injected into the prompt
     candidate_window_days: int = 7
     max_per_source: int = 6  # diversity cap so one firehose (arXiv) can't fill the prompt
+    # Sources the learner asked to learn from: this many of each one's best stories always reach the lesson writer (which
+    # still decides whether one fits the day's topic). JSON in the environment, e.g. {"the-rundown-ai": 4}; {} = off.
+    priority_sources: dict[str, int] = {"the-rundown-ai": 4}
     min_candidates: int = 10
     weekend_lessons: bool = False  # Saturday and Sunday are rest days: no daily lesson is generated, and they never break a streak
     # --- AI summaries (cheap, high-volume => small model) ---

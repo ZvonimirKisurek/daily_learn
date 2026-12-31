@@ -45,3 +45,4 @@ class RankedArticle:
     score: float
     nearest_skill: str
     similarity: float
+    preferred: bool = False  # from a source the learner asked to learn from (settings.priority_sources)
