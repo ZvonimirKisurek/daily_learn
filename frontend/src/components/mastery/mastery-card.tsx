@@ -66,7 +66,7 @@ export function MasteryCard({ m }: { m: Mastery }) {
         </ul>
       )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Tile href="/review" icon={BrainCircuit} title="Review" tone="bg-violet/15 text-violet" alert={r.overdue > 0} value={r.due ? `${r.due} due` : "clear"}
+        <Tile href="/review" icon={BrainCircuit} title="Review" tone="bg-violet/15 text-violet" value={r.due ? `${r.due} left today` : "done"}
           sub={`${r.reviewed_today} done today · retention ${pct(r.retention_30d)}`} />
         <Tile href="/math" icon={Sigma} title="Math drill" tone="bg-info/15 text-info" value={`${m.math.attempted}/${m.math.total}`}
           sub={`${m.math.correct} right today · 30-day ${pct(m.math.accuracy_30d)}`} />

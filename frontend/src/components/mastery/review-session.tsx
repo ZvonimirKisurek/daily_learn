@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, BookOpen, Check, EyeOff, HelpCircle, Loader2, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
-import { answerReviewQuizAction, checkReviewAction, gradeReviewAction, reviewQuizAction, revealReferenceAction, suspendReviewAction } from "@/app/actions";
+import { answerReviewQuizAction, checkReviewAction, gradeReviewAction, revealReferenceAction, suspendReviewAction, type ActionResult } from "@/app/actions";
 import { Markdown } from "@/components/markdown";
 import { Mascot } from "@/components/mascot";
 import { StreakFlame } from "@/components/progress/streak-flame";
@@ -35,7 +35,7 @@ const MIN_CHARS = 3; // the backend's floor for an answer (anything above "again
  * proposes the grade (lower it, or raise it one step at most); "I don't know" shows the answer and grades "again".
  * That typed flow is also the fallback when the quiz cannot be written (AI budget, migration 27 not applied).
  */
-export function ReviewSession({ initial, waiting }: { initial: ReviewCard[]; /** due cards, also those past today's limit */ waiting: number }) {
+export function ReviewSession({ initial }: { initial: ReviewCard[] }) {
   const [queue, setQueue] = useState(initial);
   const [answer, setAnswer] = useState("");
   const [check, setCheck] = useState<RecallCheck | null>(null);
@@ -65,13 +65,13 @@ export function ReviewSession({ initial, waiting }: { initial: ReviewCard[]; /**
   useEffect(() => {
     if (!card) return;
     let live = true;
-    reviewQuizAction(card.id).then((r) => {
+    loadQuiz(card.id).then((r) => {
       if (!live) return;
       if (r.ok) setQuiz(r.data);
       else { setError(r.error); setMode("write"); }
     });
     const next = queue[1];
-    if (next && !prefetched.current.has(next.id)) { prefetched.current.add(next.id); void reviewQuizAction(next.id); }
+    if (next && !prefetched.current.has(next.id)) { prefetched.current.add(next.id); void loadQuiz(next.id); }
     return () => { live = false; };
   }, [cardKey]);  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -144,7 +144,7 @@ export function ReviewSession({ initial, waiting }: { initial: ReviewCard[]; /**
     return (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-3xl p-8 text-center">
         <Mascot mood={done ? "cheer" : "sleepy"} size={110} className="mx-auto mb-3" />
-        <p className="font-[family-name:var(--font-display)] text-2xl font-extrabold">{done ? `Done: ${right} of ${done} right.` : waiting > 0 ? "Today's reviews are done." : "Nothing more is due today."}</p>
+        <p className="font-[family-name:var(--font-display)] text-2xl font-extrabold">{done ? `Done: ${right} of ${done} right.` : "You are done with reviews for today."}</p>
         {right > 0 && (
           <div className="mx-auto mt-4 max-w-md text-left">
             {/* the reward moment: the flame lights up */}
@@ -158,7 +158,6 @@ export function ReviewSession({ initial, waiting }: { initial: ReviewCard[]; /**
             </ul>
           </div>
         )}
-        {!done && waiting > 0 && <p className="mt-4 text-sm text-muted-foreground">{waiting} more {waiting === 1 ? "card waits" : "cards wait"} for the coming days.</p>}
         <p className="mt-4 text-sm text-muted-foreground">Cards come back just before you would forget them. New ones arrive with every chapter.</p>
         {remaining > 0 && <Button className="mt-5" onClick={() => { setDone(0); setRight(0); setWins([]); router.refresh(); }}>Another short round ({remaining} still due) <ArrowRight /></Button>}
         <Link href="/" className="mt-5 block text-sm text-primary underline-offset-4 hover:underline">Back to today&apos;s mission</Link>
@@ -274,6 +273,16 @@ export function ReviewSession({ initial, waiting }: { initial: ReviewCard[]; /**
       </AnimatePresence>
     </div>
   );
+}
+
+/** A plain GET, not a Server Action: actions run one at a time, so a slow prefetch would hold up the answer you just gave. */
+async function loadQuiz(id: string): Promise<ActionResult<ReviewQuiz>> {
+  try {
+    const res = await fetch(`/review/quiz/${id}`, { cache: "no-store" });
+    return (await res.json()) as ActionResult<ReviewQuiz>;
+  } catch {
+    return { ok: false, error: "Could not load the quiz; answer in your own words." };
+  }
 }
 
 /** A missed card goes back into the round at a random spot, at least two cards later when the round allows. */

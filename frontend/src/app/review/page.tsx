@@ -27,7 +27,7 @@ export default function ReviewPage() {
         <p className="mt-2 leading-relaxed">
           Questions from your chapters, primary sources and weekly teach-back, scheduled at growing intervals. Retrieving an answer from
           memory is what builds durable knowledge; rereading only feels like it does. Each card is a quick question that changes every time you see it: pick one,
-          true/false, select all that apply, match the pairs, or write the answer. Missed cards are reshuffled back into the round. Five cards a day. If more than 50 overdue cards pile up, new lessons lock and you can keep reviewing past five until they unlock.
+          true/false, select all that apply, match the pairs, or write the answer. Missed cards are reshuffled back into the round. Five cards a day, and that is all: cards that do not fit wait for a free day and never lock your lessons.
         </p>
       </details>
       <Suspense fallback={<Skeleton className="h-96 rounded-2xl" />}><Session /></Suspense>
@@ -42,11 +42,11 @@ async function Session() {
     <>
       {mastery && (
         <p className="mb-4 text-sm text-muted-foreground">
-          {mastery.reviews.active} active cards · {mastery.reviews.next_7_days} due in the next 7 days · 30-day retention{" "}
+          {mastery.reviews.due} left today · {mastery.reviews.active} cards in rotation · 30-day retention{" "}
           {mastery.reviews.retention_30d === null ? "–" : `${Math.round(mastery.reviews.retention_30d * 100)}%`}
         </p>
       )}
-      <ReviewSession key={cards.map((c) => c.id).join()} initial={cards} waiting={mastery?.reviews.due ?? 0} />{/* remount on "another round" */}
+      <ReviewSession key={cards.map((c) => c.id).join()} initial={cards} />{/* remount on "another round" */}
     </>
   );
 }

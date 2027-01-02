@@ -4,7 +4,7 @@ The loop, in one picture:
 
     chapter / week / primary source ──► review cards ──► Review (answer from memory) ──► SM-2 schedule ──► due again later
                                                                                         │
-    overdue cards or a missing retrospective ──────────────────────► 423 on new tasks ◄─┘   (the gate)
+    a missing retrospective ───────────────► 423 on new tasks (the gate; reviews lock nothing) ◄┘
     retrospective (evidence per milestone + decision) ──► next week's planner prompt     (the feedback)
     math drill (generated + graded by code) ──► math-foundations skill, missed topics resurface
 """
@@ -41,7 +41,8 @@ from app.api.schemas import (
 )
 from app.curriculum import prompts
 from app.curriculum.errors import LLMBudgetExceeded, LLMError
-from app.curriculum.schemas import GroundingContext, RecallCheck, RecallQuiz
+from app.curriculum.schemas import GroundingContext, RecallCheck
+from app.mastery import prewrite
 from app.mastery import queries as mq
 from app.mastery import quiz as quizmod
 from app.mastery import srs
@@ -75,9 +76,9 @@ async def catchup(conn: Conn, cfg: Cfg):
 @router.get("/reviews", response_model=list[ReviewCardOut])
 async def reviews_due(conn: Conn, cfg: Cfg, limit: Annotated[int | None, Query(ge=1, le=100)] = None,
                       track: Annotated[str | None, Query(pattern="^(ai|pm)$", description="only this path's cards")] = None):
-    """Cards due today or earlier, oldest first, at most REVIEW_DAILY_LIMIT different cards a day (more while the review gate is
-    locked, until it opens). The reference text is NOT included: answer first, then compare."""
-    return await mq.due_cards(conn, _today(cfg), limit or cfg.review_batch_limit, cfg, track)
+    """Today's cards, at most REVIEW_DAILY_LIMIT different ones a day (the order: queries.DUE_SQL). The reference text is
+    NOT included: answer first, then compare."""
+    return await mq.due_cards(conn, _today(cfg), limit or cfg.review_batch_limit, cfg.review_daily_limit, track)
 
 
 @router.get("/reviews/{card_id}/reference", response_model=ReviewReferenceOut)
@@ -119,15 +120,13 @@ async def _quiz(pool, cfg, llm, card_id: UUID) -> tuple[dict, dict]:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "card not found")
     if quiz is None:
         try:
-            out: RecallQuiz = await run_in_threadpool(
-                llm.generate, system=prompts.QUIZ_SYSTEM, user=prompts.build_quiz_prompt(row["prompt"], row["context"]),
-                output_model=RecallQuiz, grounding=GroundingContext(frozenset(), frozenset()), temperature=cfg.temp_quiz)
+            fresh = await run_in_threadpool(prewrite.write_quiz, llm, cfg, row["prompt"], row["context"])
         except LLMBudgetExceeded as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"AI budget reached: {exc}. Answer in your own words instead.") from None
         except (LLMError, openai.OpenAIError) as exc:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"could not write the quiz ({exc.__class__.__name__}); answer in your own words") from None
         async with pool.connection() as conn:
-            await mq.save_quiz(conn, card_id, quizmod.normalise(out.model_dump()))
+            await mq.save_quiz(conn, card_id, fresh)
             quiz = await mq.cached_quiz(conn, card_id)  # a concurrent request may have saved first: use the stored one
     return row, quiz
 
@@ -168,7 +167,7 @@ async def review_quiz_answer(card_id: UUID, body: ReviewQuizAnswerIn, pool: Pool
     correct, grade = quizmod.passed(item["kind"], score), quizmod.grade_for(item["kind"], score)
     async with pool.connection() as conn:
         out = await mq.grade_card(conn, card_id, grade, f"[quiz {item['kind']}] {logged}",
-                                  {"quiz": item, "choices": body.choices, "text": body.text, "score": score, "correct": correct}, _today(cfg), cfg)
+                                  {"quiz": item, "choices": body.choices, "text": body.text, "score": score, "correct": correct}, _today(cfg), cfg.review_daily_limit)
     return {"correct": correct, "answers": answers, "accepted": item["accepted"], "explanation": item["explanation"],
             "feedback": feedback, "grade": grade, "next_due": out["next_due"], "remaining_due": out["remaining_due"]}
 
@@ -184,7 +183,7 @@ async def review_grade(card_id: UUID, body: GradeIn, conn: Conn, cfg: Cfg):
     verdict = (body.feedback or {}).get("verdict")
     if verdict in ("correct", "partial", "incorrect") and body.grade > srs.grade_from_verdict(verdict) + 1:
         raise HTTPException(422, f"the check judged this answer '{verdict}'; that grade is too generous")
-    out = await mq.grade_card(conn, card_id, body.grade, body.answer, body.feedback, _today(cfg), cfg)
+    out = await mq.grade_card(conn, card_id, body.grade, body.answer, body.feedback, _today(cfg), cfg.review_daily_limit)
     if out is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "card not found")
     return out

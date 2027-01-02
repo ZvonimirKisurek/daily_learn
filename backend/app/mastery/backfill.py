@@ -11,7 +11,7 @@ For every briefing in the last `days` days (today included), on both tracks:
 Notes, submissions and completed work are never touched.
 
 Due dates are SPREAD from today (about two days of old cards per day) instead of using the original dates: backfilling two
-weeks at once must not create a wall of overdue cards that locks all new work through the review gate.
+weeks at once must not create a wall of cards.
 """
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def backfill(*, days: int = 14, use_llm: bool = True, dry_run: bool = False, llm
         if r["kind"] == "reading" and r["reading_content"]:
             made = (cards.quiz_cards(day=r["day"], skill_slug=r["skill_slug"], quiz=r["quiz"], chapter_md=r["reading_content"]) if r["quiz"]
                     else cards.chapter_cards(task_id=r["id"], day=r["day"], skill_slug=r["skill_slug"], chapter_md=r["reading_content"]))
-            new_cards += _spread([{**c, "task_id": r["id"]} for c in made], today, offset)
+            new_cards += _spread([{**c, "task_id": r["id"]} for c in cards.keep(made, settings.review_cards_per_lesson)], today, offset)
         unfinished = r["completed_at"] is None
         is_ai = r["track"] == "ai"
         if r["kind"] == "reading" and unfinished and is_ai and not (payload.get("morning_reading") or {}).get("primary_source") and payload.get("morning_reading"):
@@ -88,7 +88,8 @@ def backfill(*, days: int = 14, use_llm: bool = True, dry_run: bool = False, llm
                     with get_pool().connection() as conn:
                         conn.execute("update daily_briefings set payload = jsonb_set(payload, '{morning_reading,primary_source}', %s) where id=%s",
                                      (Jsonb(primary), r["bid"]))
-                    new_cards += _spread([cards.primary_source_card(task_id=r["id"], day=r["day"], skill_slug=r["skill_slug"], source=primary)], today, offset)
+                    if settings.review_cards_per_lesson <= 0:
+                        new_cards += _spread([cards.primary_source_card(task_id=r["id"], day=r["day"], skill_slug=r["skill_slug"], source=primary)], today, offset)
                     stats["primary_sources"] += 1
         layout = (payload.get("hands_on_task") or {}).get("project_layout") or []
         is_code = is_ai and any(str(f).strip().endswith(".py") for f in layout)

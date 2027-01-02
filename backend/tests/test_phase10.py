@@ -291,7 +291,7 @@ async def test_submission_needs_test_output_and_reveals_the_reference_after_a_pa
 
 
 @pytest.mark.integration
-async def test_overdue_reviews_lock_new_work_until_answered(client, db):
+async def test_review_recall_quiz_and_grading(client, db):
     seed_articles()
     generate_today()
     ids = task_ids(db)
@@ -300,12 +300,7 @@ async def test_overdue_reviews_lock_new_work_until_answered(client, db):
     _sql(db, "update review_cards set due_on = %s where source = 'teachback'", TODAY + timedelta(days=7))
     assert (await client.get("/api/reviews")).json() == []  # nothing due yet: first reviews are tomorrow
     _sql(db, "update review_cards set due_on = %s where source = 'chapter'", TODAY - timedelta(days=1))
-    status = (await client.get("/api/mastery")).json()
-    assert status["gate"]["locked"] and "4 review cards are overdue" in status["gate"]["reasons"][0]
-    r = await client.post(f"/api/tasks/{ids['reading']}/complete")
-    assert r.status_code == 423 and "Review" in r.json()["detail"]
-    sub = await client.post(f"/api/tasks/{ids['hands_on']}/submit", json={"submission": GOOD_SUBMISSION, "test_output": PYTEST_PASS})
-    assert sub.status_code == 423 and (await client.get(f"/api/tasks/{ids['hands_on']}")).json()["attempts_used"] == 0
+    assert not (await client.get("/api/mastery")).json()["gate"]["locked"]  # waiting reviews never lock lessons
 
     due = (await client.get("/api/reviews")).json()
     assert len(due) == 4 and all("context" not in c for c in due)
@@ -376,13 +371,13 @@ async def test_overdue_reviews_lock_new_work_until_answered(client, db):
 
 
 @pytest.mark.integration
-async def test_suspended_cards_never_gate(client, db):
+async def test_suspended_cards_are_never_served(client, db):
     seed_articles()
     generate_today()
     _sql(db, "update review_cards set due_on = %s", TODAY - timedelta(days=3))
     for c in (await client.get("/api/reviews", params={"limit": 100})).json():
         assert (await client.post(f"/api/reviews/{c['id']}/suspend", json={"suspended": True})).json()["id"] == c["id"]
-    assert not (await client.get("/api/mastery")).json()["gate"]["locked"]
+    assert (await client.get("/api/reviews")).json() == [] and (await client.get("/api/mastery")).json()["reviews"]["due"] == 0
 
 
 @pytest.mark.integration
@@ -581,16 +576,13 @@ async def test_ai_written_exercises_are_not_given_acceptance_tests(db):
 
 
 @pytest.mark.integration
-async def test_the_reading_quiz_is_gated_like_every_completion(client, db):
+async def test_waiting_reviews_do_not_block_the_reading_quiz(client, db):
     from tests.test_api import answer_key
 
     seed_articles()
     generate_today(level=1, legacy=False)
     reading = task_ids(db)["reading"]
     _sql(db, "update review_cards set due_on = %s", TODAY - timedelta(days=1))
-    r = await client.post(f"/api/tasks/{reading}/quiz", json={"answers": answer_key(db)})
-    assert r.status_code == 423 and "overdue" in r.json()["detail"]
-    _sql(db, "update review_cards set due_on = %s", TODAY)
     assert (await client.post(f"/api/tasks/{reading}/quiz", json={"answers": answer_key(db)})).json()["passed"]
 
 

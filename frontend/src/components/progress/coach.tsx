@@ -17,7 +17,7 @@ function coachLine(h: Habit | null, m: Mastery | null): Line {
   const s = h.streak;
   const g = h.goal;
   if (m?.gate.locked)
-    return { mood: "nudge", title: "Let's clear a few reviews first.", body: "New lessons unlock once the overdue cards are down. One card at a time.", cta: { href: "/review", label: "Start reviewing" } };
+    return { mood: "nudge", title: "Last week's retrospective first.", body: "New lessons unlock once you hand it in.", cta: { href: `/retro?week=${m.retro.week_start}`, label: "Open the retrospective" } };
   if (s.milestone) return { mood: "cheer", title: `${s.milestone}-day streak!`, body: milestoneLine(s.milestone), cta: g.met ? undefined : { href: "/review", label: "Keep going" } };
   if (h.fresh_start && !s.kept_today)
     return { mood: "nudge", title: "Fresh start today.", body: `Your last streak was ${h.fresh_start.previous} days. What you learned is still there. One card starts the next one.`, cta: { href: "/review", label: "Answer one card" } };
