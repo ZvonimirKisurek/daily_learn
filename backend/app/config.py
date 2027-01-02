@@ -127,9 +127,8 @@ class Settings(BaseSettings):
     roadmap_start: str = ""  # YYYY-MM-DD
 
     # --- mastery loop (spaced review, weekly retro gate, acceptance tests, math drill) ---
-    review_gate: bool = True  # tasks cannot be completed while the review backlog is over review_backlog_limit
-    review_backlog_limit: int = 50  # the gate locks new work only when MORE than this many cards are overdue (due before today)
-    review_daily_limit: int = 5  # at most this many different cards are served for review per day (0 = no cap)
+    review_daily_limit: int = 5  # at most this many different cards are served for review per day (0 = no cap); reviews never lock lessons
+    review_cards_per_lesson: int = 1  # new review cards a lesson adds (0 = every quiz question + the primary source)
     retro_gate: bool = True  # this week's tasks stay locked until last week's retrospective is submitted
     acceptance_tests: bool = True  # generate an executable pytest suite for every hands-on task
     verify_acceptance_tests: bool = True  # run each suite against its reference solution in a sandbox (see docs/SAFETY.md)

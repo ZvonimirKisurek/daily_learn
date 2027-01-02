@@ -72,7 +72,7 @@ async def briefing_for_day(day: date, conn: Conn, cfg: Cfg, track: Track = "ai")
 
 
 async def _enforce_gate(conn, cfg, task_id: UUID) -> None:
-    """423 Locked while overdue reviews or last week's retrospective stand between you and new material."""
+    """423 Locked while last week's retrospective stands between you and new material."""
     row = await (await conn.execute(
         "select b.day, t.completed_at from daily_tasks t join daily_briefings b on b.id=t.briefing_id where t.id=%s", (task_id,))).fetchone()
     if row is None or row["completed_at"] is not None:
@@ -85,7 +85,7 @@ async def _enforce_gate(conn, cfg, task_id: UUID) -> None:
 @router.post("/tasks/{task_id}/complete", response_model=CompletionOut)
 async def complete_task(task_id: UUID, conn: Conn, cfg: Cfg):
     """Idempotent: completing twice returns `already_completed: true` and awards nothing the second time.
-    Locked (423) while review cards are overdue or last week's retrospective is missing."""
+    Locked (423) while last week's retrospective is missing."""
     await _enforce_gate(conn, cfg, task_id)
     try:
         result = await queries.complete_task(conn, task_id)
@@ -197,7 +197,7 @@ async def submit_memo(task_id: UUID, body: MemoIn, pool: Pool, cfg: Cfg, llm: An
 async def submit_quiz(task_id: UUID, body: AnswersIn, conn: Conn, cfg: Cfg):
     """Grade the reading quiz (deterministic: answer keys never leave the server). Passing completes the reading and
     unlocks the hands-on exercise. Unlimited attempts, but a failed attempt does not reveal the right options.
-    Locked (423) like every completion while review cards are overdue or last week's retrospective is missing."""
+    Locked (423) like every completion while last week's retrospective is missing."""
     await _enforce_gate(conn, cfg, task_id)
     try:
         return await queries.submit_quiz(conn, task_id, body.answers)

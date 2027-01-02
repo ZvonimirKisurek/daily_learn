@@ -155,8 +155,7 @@ def set_level_embedding(level: int, vec: list[float], track: str = "ai") -> None
 
 def _insert_cards(conn, cards: list[dict]) -> int:
     """Idempotent: a card whose dedupe_key exists is skipped, so regenerating content never duplicates reviews.
-    A new card is never born overdue (lessons regenerated or backfilled for past days): it is due today at the earliest,
-    so it cannot trip the review gate before the learner has even seen it."""
+    A new card is never born overdue (lessons regenerated or backfilled for past days): it is due today at the earliest."""
     n = 0
     for c in cards:
         n += conn.execute(

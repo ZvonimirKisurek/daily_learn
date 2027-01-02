@@ -143,8 +143,9 @@ learning-science literature agrees on: retrieval practice, spacing, and objectiv
   recall (1 day, ~3 days, ~a week, ~3 weeks...) and reset after a lapse. The learner answers first from memory, then
   an AI recall check compares the answer with the stored reference, and the learner grades themselves
   (again / hard / good / easy).
-- **Review gate:** if review cards from *before* today are overdue, new lessons are locked (HTTP 423) until they are
-  answered. Retrieval before new material.
+- **Five reviews a day, no lock:** a lesson adds one review card, and Review serves five cards a day: one new, the rest
+  repeats, the most recently due first so they return on their 1-3-7 day steps. What does not fit waits; it never
+  locks lessons.
 - **Weekly retrospective (Sunday) and retro gate:** the learner reviews the week's numbers (completion, share of
   hands-on vs reading, a click-through detector that flags lessons ticked off in bursts), gives evidence (a commit,
   plot, table) for each milestone, answers "teach-back" questions from memory, and records a decision for next week.

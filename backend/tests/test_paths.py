@@ -41,7 +41,7 @@ async def test_review_serves_only_active_paths_and_takes_turns(client, db):
     _cards(db, 4, past, "pm-planning", "pm")
     _cards(db, 30, past, "mgmt-people", "legacy")                      # the retired track: never served, never counted
     due = (await client.get("/api/reviews?limit=6")).json()
-    assert [c["track"] for c in due] == ["ai", "pm"] * 3               # the paths take turns despite the older AI cards
+    assert sorted(c["track"] for c in due) == ["ai"] * 3 + ["pm"] * 3  # the paths take turns despite the older AI cards
     assert {c["track"] for c in (await client.get("/api/reviews?track=pm&limit=10")).json()} == {"pm"}
     stats = (await client.get("/api/mastery")).json()["reviews"]
     assert stats["overdue"] == 8 and stats["due"] == 8

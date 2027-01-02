@@ -83,6 +83,7 @@ export function QuizView({ quiz, result, pending, error, onSubmit, onNext, onWri
         <p className="text-sm text-muted-foreground">Writing quick questions for this card…</p>
         <Skeleton className="h-7 w-3/4" />
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>
+        <Button variant="ghost" onClick={onWrite}><PenLine /> Don&apos;t wait: answer in my own words</Button>
       </div>
     );
   }

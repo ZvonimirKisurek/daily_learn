@@ -167,6 +167,14 @@ def gold_watch_task() -> dict:
     return watch.run()
 
 
+@app.task(name="app.tasks.prewrite_review_quizzes")
+def prewrite_review_quizzes_task() -> dict:
+    """Early every morning: the quizzes of today's review cards, so the Review page never waits for the LLM."""
+    from app.mastery.prewrite import prewrite_today
+
+    return prewrite_today()
+
+
 @app.task(name="app.tasks.prune_old_data")
 def prune_old_data_task() -> dict:
     from app.maintenance import prune

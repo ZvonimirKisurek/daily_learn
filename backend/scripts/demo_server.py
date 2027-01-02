@@ -100,7 +100,7 @@ def main():
     ap.add_argument("--no-briefing", action="store_true", help="skip today's briefing to see the empty state")
     ap.add_argument("--no-bitcoin", action="store_true", help="skip the Bitcoin forecast (otherwise: LIVE price + news, demo LLM)")
     ap.add_argument("--seed-skills", action="store_true", help="fake skill levels/history (default: everything starts at 0, as after the Phase 7 reset)")
-    ap.add_argument("--locked", action="store_true", help="make the review cards overdue and owe last week's retro, to see the gate")
+    ap.add_argument("--locked", action="store_true", help="let review cards wait since yesterday and owe last week's retro, to see the gate")
     args = ap.parse_args()
 
     import pixeltable_pgserver as pgs

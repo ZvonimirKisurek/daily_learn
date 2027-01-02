@@ -72,7 +72,7 @@ hands-on lab ─► pytest suite + reference solution, RUN in a sandbox at gener
 
 The research behind it is old and robust: **retrieval practice** (recalling beats rereading), **spacing** (review at growing intervals,
 just before forgetting) and **objective feedback** (a test that fails, an answer that is wrong). Each piece is enforced by code, not by
-willpower: overdue reviews and a missing retrospective lock new work; a lab passes only when its tests pass; math answers are exact.
+willpower: five reviews a day, a missing retrospective locks new work; a lab passes only when its tests pass; math answers are exact.
 
 **Primary sources.** Every chapter is an LLM's summary of the field. Next to it, the planner assigns one human-written source (a
 paper, a textbook chapter, a course) from `backend/curriculum/canon.yaml`. As with articles, the model can only *point at* an id;

@@ -2,12 +2,12 @@
 
 import { refresh } from "next/cache";
 import {
-  answerMath, answerPmDrill, setPath, postAuditReview, ApiError, answerReviewQuiz, checkReview, completeTask, getReviewQuiz, getReviewReference, getTask, gradeReview,
+  answerMath, answerPmDrill, setPath, postAuditReview, ApiError, answerReviewQuiz, checkReview, completeTask, getReviewReference, getTask, gradeReview,
   putRetro, debugKata, revealKata, submitKata, queueBriefing, saveNotes, startExam, submitExam, submitMemo, submitQuiz, submitTask, suspendReview, checkQuizAnswer, prepareAudio,
 } from "@/lib/api";
 import { parseTrack, type Track } from "@/lib/tracks";
 import type {
-  AuditReviewInput, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, LearningPath, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuiz, ReviewQuizAnswer, ReviewQuizResult,
+  AuditReviewInput, Completion, Exam, ExamKind, ExamResult, GradeResult, KataDebugResult, KataDetail, KataSubmitResult, LearningPath, MathAnswer, MemoResult, QuizResult, RecallCheck, Retro, ReviewQuizAnswer, ReviewQuizResult,
   RetroInput, SubmissionResult,
 } from "@/lib/types";
 
@@ -165,15 +165,6 @@ export async function gradeReviewAction(cardId: string, grade: number, answer: s
   if (![1, 2, 3, 4].includes(grade)) return { ok: false, error: "Invalid grade" };
   try {
     return { ok: true, data: await gradeReview(cardId, grade, answer.slice(0, 4000), feedback) };
-  } catch (e) {
-    return { ok: false, error: message(e) };
-  }
-}
-
-export async function reviewQuizAction(cardId: string): Promise<ActionResult<ReviewQuiz>> {
-  if (!UUID.test(cardId)) return { ok: false, error: "Invalid card id" };
-  try {
-    return { ok: true, data: await getReviewQuiz(cardId) };
   } catch (e) {
     return { ok: false, error: message(e) };
   }

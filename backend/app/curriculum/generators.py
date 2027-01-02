@@ -264,14 +264,14 @@ def generate_daily_briefing(
             "memo": essay is None,  # True: a brief for the learner's own memo (question + neutral context + evidence)
         },
     }
-    # Review cards: every quiz question again, a day later, answered from memory WITHOUT the options (recall, not
+    # Review cards: the lesson's quiz questions again (REVIEW_CARDS_PER_LESSON of them), a day later, answered from memory WITHOUT the options (recall, not
     # recognition), plus the primary source's guiding question when there is one.
     reading_cards = cards.quiz_cards(day=day, skill_slug=reading.skill_slug, quiz=quiz, chapter_md=chapter)
     if primary:
         reading_cards.append(cards.primary_source_card(task_id="", day=day, skill_slug=reading.skill_slug, source=primary))
     tasks = [
         {"kind": "reading", "skill_slug": reading.skill_slug, "difficulty": reading.difficulty, "title": reading.chapter_title,
-         "reading_content": chapter, "quiz": quiz, "cards": reading_cards},
+         "reading_content": chapter, "quiz": quiz, "cards": cards.keep(reading_cards, settings.review_cards_per_lesson)},
         {"kind": "hands_on", "skill_slug": hands_on.skill_slug, "difficulty": hands_on.difficulty, "title": hands_on.title,
          "evaluation_rubric": hands_on.rubric.model_dump(),
          "acceptance_tests": tests[0] if tests else None, "reference_solution": tests[1] if tests else None},

@@ -1,6 +1,6 @@
 """Turning generated content into review cards, deterministically.
 
-Three sources, each with a dedupe key so regenerating a briefing or theme never duplicates cards:
+Three sources (a lesson keeps REVIEW_CARDS_PER_LESSON of its chapter and primary-source cards), each with a dedupe key so regenerating a briefing or theme never duplicates cards:
   * chapter        - every question in the chapter's '## Check Your Understanding' section. First due tomorrow.
   * teachback      - the week's core_questions (the teach-back test from docs/RETROSPECTIVE.md). Due on the week's Sunday,
                      so the retrospective cannot be submitted until you have answered them from memory.
@@ -66,6 +66,12 @@ def quiz_cards(*, day: date, skill_slug: str, quiz: list[dict], chapter_md: str)
         out.append({"source": "chapter", "dedupe_key": _key("quiz", day.isoformat(), question), "task_id": None, "week_start": None,
                     "skill_slug": skill_slug, "prompt": question[:1000], "context": context[:MAX_CONTEXT], "due_on": day + timedelta(days=1)})
     return out
+
+
+def keep(lesson_cards: list[dict], per_lesson: int) -> list[dict]:
+    """The cards one lesson may add (REVIEW_CARDS_PER_LESSON; 0 = all). Five reviews a day cannot absorb five new cards
+    from every lesson, and the lesson's own quiz has already asked every question once."""
+    return lesson_cards[:per_lesson] if per_lesson > 0 else lesson_cards
 
 
 def teachback_cards(*, week_start: date, theme: dict) -> list[dict]:

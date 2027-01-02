@@ -30,6 +30,8 @@ app.conf.update(
         "summarize-after-ingest": {"task": "app.tasks.summarize_recent_articles", "schedule": crontab(minute=20, hour="*/6")},
         "prune-weekly": {"task": "app.tasks.prune_old_data", "schedule": crontab(minute=15, hour=3, day_of_week="mon")},
         "weekly-theme-sunday-night": {"task": "app.tasks.generate_weekly_theme", "schedule": crontab(minute=0, hour=22, day_of_week="sun")},
+        # Every day (reviews have no weekend): today's review quizzes, written before the learner opens Review.
+        "review-quizzes": {"task": "app.tasks.prewrite_review_quizzes", "schedule": crontab(minute=10, hour=5)},
         # 06:30 so the 06:00 ingestion run (which feeds the candidate pool) has finished.
         # Monday to Friday only: weekends are rest days (the task also refuses them, see generators.RestDay).
         "daily-briefing-morning": {"task": "app.tasks.generate_daily_briefing", "schedule": crontab(minute=30, hour=6, day_of_week="mon-fri")},

@@ -1,4 +1,4 @@
-"""Five review cards a day; new work locks only once more than 50 cards are overdue."""
+"""Five review cards a day is the total: the rest waits, in a sensible order, and never locks lessons."""
 from datetime import timedelta
 from pathlib import Path
 
@@ -27,49 +27,75 @@ def _cards(db, n, due, tag="a"):
 @pytest.fixture
 def capped(monkeypatch):
     monkeypatch.setenv("REVIEW_DAILY_LIMIT", "5")
-    monkeypatch.setenv("REVIEW_BACKLOG_LIMIT", "50")
     get_settings.cache_clear()
 
 
-async def test_five_cards_a_day_and_the_gate_waits_for_a_backlog_over_50(capped, client, db):
+def _seen(db, tag):
+    """These cards were reviewed before (a month ago): repeats, not new cards."""
+    _sql(db, "update review_cards set last_reviewed_at = now() - interval '30 days', reps = 1, interval_days = 1 where dedupe_key like %s", f"cap-{tag}%")
+
+
+async def _answer(client, card, grade=3):
+    return (await client.post(f"/api/reviews/{card['id']}/grade", json={"grade": grade, "answer": "my answer"})).json()
+
+
+async def test_five_a_day_is_the_total_and_a_pile_of_200_locks_nothing(capped, client, db):
     seed_articles()
     generate_today()
-    _sql(db, "update review_cards set due_on = %s", TODAY + timedelta(days=30))  # only the cards below are in play
-    _cards(db, 50, TODAY - timedelta(days=3))
-    due = (await client.get("/api/reviews?limit=15")).json()
+    _cards(db, 200, TODAY - timedelta(days=20))
+    _seen(db, "a")
+    stats = (await client.get("/api/mastery")).json()
+    assert stats["reviews"]["due"] == 5 and not stats["gate"]["locked"]
+    due = (await client.get("/api/reviews?limit=30")).json()
     assert len(due) == 5
-    assert not (await client.get("/api/mastery")).json()["gate"]["locked"]  # 50 overdue is not "over 50"
-
-    out = (await client.post(f"/api/reviews/{due[0]['id']}/grade", json={"grade": 3, "answer": "my answer"})).json()
-    assert out["remaining_due"] == 4  # what is left of today's five, not the 49-card backlog
-    assert len((await client.get("/api/reviews")).json()) == 4
-    for c in due[1:]:
-        await client.post(f"/api/reviews/{c['id']}/grade", json={"grade": 3, "answer": "my answer"})
-    assert (await client.get("/api/reviews")).json() == []  # today's five are done
-
-    _cards(db, 6, TODAY - timedelta(days=1), "b")  # 45 + 6 = 51 overdue
-    status = (await client.get("/api/mastery")).json()
-    assert status["gate"]["locked"] and "51 review cards are overdue" in status["gate"]["reasons"][0]
-    r = await client.post(f"/api/tasks/{task_ids(db)['reading']}/complete")
-    assert r.status_code == 423
-
-
-async def test_a_locked_gate_serves_overdue_cards_past_the_daily_five_until_it_opens(capped, client, db):
-    seed_articles()
-    generate_today()
-    _sql(db, "update review_cards set due_on = %s", TODAY + timedelta(days=30))
-    _cards(db, 62, TODAY - timedelta(days=2))
-    _cards(db, 3, TODAY, "today")  # due today, so answering them would not open the gate
-    remaining = []
-    while cards := (await client.get("/api/reviews?limit=5")).json():
-        for c in cards:
-            out = (await client.post(f"/api/reviews/{c['id']}/grade", json={"grade": 1 if len(remaining) % 2 else 3, "answer": "my answer"})).json()
-            remaining.append(out["remaining_due"])
-        assert len(remaining) <= 62
-    assert remaining == list(range(11, -1, -1))  # 62 overdue -> 50, right or wrong answers alike
-    status = (await client.get("/api/mastery")).json()
-    assert status["reviews"]["overdue"] == 50 and not status["gate"]["locked"]
+    left = [(await _answer(client, c, 1 if i % 2 else 3))["remaining_due"] for i, c in enumerate(due)]
+    assert left == [4, 3, 2, 1, 0]  # right or wrong, five different cards and the day is done
+    assert (await client.get("/api/reviews")).json() == [] and (await client.get("/api/mastery")).json()["reviews"]["due"] == 0
     assert (await client.post(f"/api/tasks/{task_ids(db)['reading']}/complete")).status_code == 200
+
+
+async def test_one_new_card_a_day_then_the_repeats_due_most_recently(capped, client, db):
+    _cards(db, 20, TODAY - timedelta(days=25), "old")
+    _cards(db, 6, TODAY - timedelta(days=1), "step")
+    _seen(db, "old")
+    _seen(db, "step")
+    _cards(db, 8, TODAY - timedelta(days=2), "new")
+    key = {str(i): k for i, k in _sql(db, "select id, dedupe_key from review_cards")}
+    due = (await client.get("/api/reviews")).json()
+    kinds = [key[c["id"]].split("-")[1].rstrip("0123456789") for c in due]
+    assert kinds == ["new", "step", "step", "step", "step"]
+    await _answer(client, due[0])
+    again = (await client.get("/api/reviews")).json()  # reloading must not hand out a second new card
+    assert [c["id"] for c in again] == [c["id"] for c in due[1:]]
+
+
+async def test_teach_back_questions_the_retrospective_needs_come_first(capped, client, db):
+    _cards(db, 30, TODAY - timedelta(days=1))
+    week = TODAY - timedelta(days=TODAY.weekday() + 7)
+    for n, w in ((1, week), (2, week), (3, week - timedelta(days=28))):
+        _sql(db, "insert into review_cards (source, dedupe_key, week_start, skill_slug, prompt, due_on) values ('teachback', %s, %s, 'rag', 'Teach back?', %s)",
+             f"tb-{n}", w, TODAY - timedelta(days=9))
+    key = {str(i): k for i, k in _sql(db, "select id, dedupe_key from review_cards")}
+    assert {key[c["id"]] for c in (await client.get("/api/reviews")).json()[:2]} == {"tb-1", "tb-2"}
+
+
+def test_a_lesson_adds_one_card_by_default(db, monkeypatch):
+    monkeypatch.delenv("REVIEW_CARDS_PER_LESSON")
+    get_settings.cache_clear()
+    assert get_settings().review_cards_per_lesson == 1
+    seed_articles()
+    generate_today(legacy=False)
+    assert _sql(db, "select count(*) from review_cards where source <> 'teachback'")[0][0] == 1
+
+
+def test_todays_quizzes_are_written_ahead_and_only_once(capped, db):
+    from app.mastery.prewrite import prewrite_today
+    from tests.test_integration_db import FakeLLM
+
+    _cards(db, 9, TODAY)
+    assert prewrite_today(llm=FakeLLM(), today=TODAY) == {"cards": 5, "written": 5, "errors": 0}
+    assert _sql(db, "select count(*) from review_cards where quiz is not null")[0][0] == 5
+    assert prewrite_today(llm=FakeLLM(), today=TODAY)["written"] == 0
 
 
 def test_the_reset_clears_the_backlog_five_a_day_without_deleting_anything(db):

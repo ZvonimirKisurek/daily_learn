@@ -20,7 +20,7 @@ CARD_COLS = ("id, source, skill_slug, prompt, due_on, reps, lapses, interval_day
 
 
 # Review is PATH-AWARE: only cards whose skill belongs to a path the learner takes (learner_paths.active) are served,
-# counted as due or overdue, or allowed to lock new work. Cards of a switched-off or retired path (the old 'management'
+# or counted as due. Cards of a switched-off or retired path (the old 'management'
 # track) keep their schedule and history; they simply wait until that path is active again.
 ACTIVE_CARD = ("skill_slug in (select s.slug from skills s join learner_paths lp on lp.track = s.track where lp.active)")
 
@@ -78,16 +78,9 @@ async def retro_submitted(conn: AsyncConnection, week_start: date) -> bool:
 async def gate_reasons(conn: AsyncConnection, cfg: Settings, today: date, task_day: date | None = None) -> list[str]:
     """Why new work is locked right now (empty list = unlocked).
 
-    * review gate: cards due BEFORE today are a backlog. A small backlog is fine (only REVIEW_DAILY_LIMIT cards are served a
-      day); new work locks only once it grows past REVIEW_BACKLOG_LIMIT, and then due_cards serves past the daily limit.
     * retro gate: the week before the task's week had briefings but no submitted retrospective.
-    Reviews, the retrospective and the math drill are never gated: they are how you unlock."""
+    Reviews never lock anything: only REVIEW_DAILY_LIMIT cards are served a day, so a pile is not the learner's debt."""
     reasons = []
-    if cfg.review_gate:
-        n = await overdue_count(conn, today)
-        if n > cfg.review_backlog_limit:
-            reasons.append(f"{n} review card{'s are' if n != 1 else ' is'} overdue (the limit is {cfg.review_backlog_limit}). "
-                           "Answer them in Review first (retrieval practice before new material).")
     if cfg.retro_gate:
         prev = monday(task_day or today) - timedelta(days=7)
         if await retro_required_for(conn, prev) and not await retro_submitted(conn, prev):
@@ -108,33 +101,42 @@ async def quota_left(conn: AsyncConnection, today: date, daily_limit: int) -> in
     return None if daily_limit <= 0 else max(0, daily_limit - await reviewed_today(conn, today))
 
 
-async def over_backlog(conn: AsyncConnection, today: date, cfg: Settings) -> int:
-    """How many overdue cards must still be answered before the review gate opens (0 = it is open, or switched off)."""
-    return max(0, await overdue_count(conn, today) - cfg.review_backlog_limit) if cfg.review_gate else 0
+# Today's cards, best first. Five a day can never clear everything the lessons produce, so the order decides what sticks:
+#   1. teach-back questions this or last week's retrospective still needs (unanswered, it would lock new lessons);
+#   2. one card never seen before (one a day; the newest lesson's first);
+#   3. repeats, the most recently due first: a card on its 1-3-7 day steps comes back on time and graduates, while the old
+#      pile waits for a free slot. Oldest first would show every card about once a month, each time already forgotten;
+#   4. more unseen cards, when there is room left.
+# Within each step the paths take turns, and a different path goes first every other day.
+DUE_SQL = f"""
+    with c as (
+      select c.*, s.track, c.last_reviewed_at is null as unseen,
+             c.source = 'teachback' and c.week_start >= %(retro_from)s and c.last_reviewed_at is null as owed,
+             row_number() over (partition by s.track, c.last_reviewed_at is null order by c.due_on desc, c.created_at desc, c.id) as turn,
+             (dense_rank() over (order by s.track) + %(day)s) %% 2 as path_turn
+      from review_cards c join skills s on s.slug = c.skill_slug
+      where not c.suspended and c.due_on <= %(t)s and c.{ACTIVE_CARD} and (%(track)s::text is null or s.track = %(track)s)),
+    q as (
+      select c.*, unseen and row_number() over (partition by unseen order by owed desc, turn, path_turn) = 1 and not exists (
+               select 1 from review_log group by card_id having min(reviewed_at)::date = %(t)s) as new_today
+      from c)
+    select {CARD_COLS}, track from q
+    order by owed desc, new_today desc, unseen, turn, path_turn limit %(n)s"""
 
 
-async def due_cards(conn: AsyncConnection, today: date, limit: int, cfg: Settings, track: str | None = None) -> list[dict]:
-    """Due cards, capped by what is left of today's quota (REVIEW_DAILY_LIMIT). Without `track` the paths take turns
-    (oldest card of each path, then the next oldest of each...), so one path's backlog never crowds out the other.
+def due_params(today: date, limit: int, track: str | None = None) -> dict:
+    return {"t": today, "day": today.toordinal(), "retro_from": monday(today) - timedelta(days=7), "track": track, "n": limit}
 
-    While the review gate is locked the quota gives way: overdue cards keep coming until the gate opens. Otherwise the
-    gate would ask for reviews that this function refuses to serve."""
-    left, last_due = await quota_left(conn, today, cfg.review_daily_limit), today
+
+async def due_cards(conn: AsyncConnection, today: date, limit: int, daily_limit: int = 0, track: str | None = None) -> list[dict]:
+    """Today's cards (see DUE_SQL for the order), capped by what is left of today's quota (REVIEW_DAILY_LIMIT). Cards that
+    do not fit simply wait: they are not a debt and lock nothing."""
+    left = await quota_left(conn, today, daily_limit)
     if left is not None:
-        over = await over_backlog(conn, today, cfg)
-        if over > left:
-            left, last_due = over, today - timedelta(days=1)  # only overdue cards open the gate
         limit = min(limit, left)
     if limit <= 0:
         return []
-    rows = await (await conn.execute(
-        f"""select {CARD_COLS}, track from (
-              select c.*, s.track, row_number() over (partition by s.track order by c.due_on, c.created_at) as turn
-              from review_cards c join skills s on s.slug = c.skill_slug
-              where not c.suspended and c.due_on <= %(last)s and c.{ACTIVE_CARD} and (%(track)s::text is null or s.track = %(track)s)) q
-            order by turn, due_on, created_at limit %(n)s""",
-        {"last": last_due, "track": track, "n": limit})).fetchall()
-    return [dict(r) for r in rows]
+    return [dict(r) for r in await (await conn.execute(DUE_SQL, due_params(today, limit, track))).fetchall()]
 
 
 async def card(conn: AsyncConnection, card_id: UUID, *, with_context: bool = False, lock: bool = False) -> dict | None:
@@ -143,7 +145,7 @@ async def card(conn: AsyncConnection, card_id: UUID, *, with_context: bool = Fal
 
 
 async def grade_card(conn: AsyncConnection, card_id: UUID, grade: int, answer: str, feedback: dict | None, today: date,
-                     cfg: Settings) -> dict | None:
+                     daily_limit: int = 0) -> dict | None:
     row = await card(conn, card_id, lock=True)
     if row is None:
         return None
@@ -155,9 +157,9 @@ async def grade_card(conn: AsyncConnection, card_id: UUID, grade: int, answer: s
                        (card_id, grade, answer, Jsonb(feedback) if feedback else None, state.interval_days))
     remaining = (await (await conn.execute(
         f"select count(*) as n from review_cards where not suspended and due_on <= %s and {ACTIVE_CARD}", (today,))).fetchone())["n"]
-    left = await quota_left(conn, today, cfg.review_daily_limit)
+    left = await quota_left(conn, today, daily_limit)
     if left is not None:
-        remaining = min(remaining, max(left, await over_backlog(conn, today, cfg)))  # what can still be served today, not the whole backlog
+        remaining = min(remaining, left)  # what can still be served today, not the whole backlog
     return {"card": dict(await card(conn, card_id)), "next_due": due, "remaining_due": remaining}
 
 
@@ -180,10 +182,12 @@ async def review_count(conn: AsyncConnection, card_id: UUID) -> int:
     return (await (await conn.execute("select count(*) as n from review_log where card_id=%s", (card_id,))).fetchone())["n"]
 
 
+SAVE_QUIZ_SQL = "update review_cards set quiz=%s where id=%s and (quiz is null or coalesce((quiz->>'v')::int, 1) < %s)"
+
+
 async def save_quiz(conn: AsyncConnection, card_id: UUID, quiz: dict) -> None:
     """First writer wins; an older-shape cache is replaced."""
-    await conn.execute("update review_cards set quiz=%s where id=%s and (quiz is null or coalesce((quiz->>'v')::int, 1) < %s)",
-                       (Jsonb(quiz), card_id, QUIZ_VERSION))
+    await conn.execute(SAVE_QUIZ_SQL, (Jsonb(quiz), card_id, QUIZ_VERSION))
 
 
 async def suspend_card(conn: AsyncConnection, card_id: UUID, suspended: bool) -> dict | None:
@@ -191,7 +195,8 @@ async def suspend_card(conn: AsyncConnection, card_id: UUID, suspended: bool) ->
     return dict(row) if row else None
 
 
-async def review_stats(conn: AsyncConnection, today: date) -> dict:
+async def review_stats(conn: AsyncConnection, today: date, daily_limit: int = 0) -> dict:
+    """`due` is what Review will still serve today; `overdue` is every card past its date, most of them just waiting."""
     counts = await (await conn.execute(
         f"""select count(*) filter (where not suspended and due_on <= %(t)s) as due,
                   count(*) filter (where not suspended and due_on < %(t)s) as overdue,
@@ -202,7 +207,9 @@ async def review_stats(conn: AsyncConnection, today: date) -> dict:
         """select count(*) as n, count(*) filter (where grade >= 3) as good,
                   count(*) filter (where reviewed_at::date = %s) as today
            from review_log where reviewed_at > now() - interval '30 days'""", (today,))).fetchone()
-    return {**dict(counts), "reviewed_today": log["today"], "reviews_30d": log["n"],
+    left = await quota_left(conn, today, daily_limit)
+    due = counts["due"] if left is None else min(counts["due"], left)
+    return {**dict(counts), "due": due, "reviewed_today": log["today"], "reviews_30d": log["n"],
             "retention_30d": round(log["good"] / log["n"], 3) if log["n"] else None}
 
 
@@ -342,7 +349,7 @@ async def answer_math(conn: AsyncConnection, cfg: Settings, day: date, idx: int,
 
 # ----------------------------------------------------------------------------------------------- the dashboard summary
 async def status(conn: AsyncConnection, cfg: Settings, today: date) -> dict:
-    stats = await review_stats(conn, today)
+    stats = await review_stats(conn, today, cfg.review_daily_limit)
     prev = monday(today) - timedelta(days=7)
     math_row = await (await conn.execute(
         "select count(*) as n, count(*) filter (where correct) as correct from math_attempts where day=%s", (today,))).fetchone()
